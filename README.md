@@ -31,12 +31,15 @@ Vita: HENkaku/Enso with taiHEN. Tested on 3.65 Enso.
 - A USB cable to the Vita. Windows sees the serial port and the camera without extra drivers.
 - Optional: **mpv** for the "RTX" view (RTX Video Super Resolution and HDR on NVIDIA cards). Put it on the PATH or set
   the `MPV` environment variable to `mpv.exe`; an `input.conf` in `portable_config` beside it is used.
-- Optional: an XInput gamepad (Xbox type).
+- Optional: a gamepad. Xbox-type pads (XInput) and the **DualSense** / DualSense Edge are read natively, over USB or
+  Bluetooth, with the Windows driver alone (no Steam or DS4Windows needed).
 
 ## Files
 
 - `vita.pyw`: the window with the buttons (double-click it, or make a desktop shortcut).
 - `schermo.py`: the screen window, sound, recording and the controls.
+- `dualsense.py`: reads the DualSense straight from Windows HID (buttons, sticks, touchpad). `python dualsense.py`
+  prints what it reads, to check the pad.
 - `vcusb.py`: talks to vitacompanion over USB. It's the copy from the fork's `tools/` folder (MIT,
   devnoname120 and contributors). `VCUSB_DIR` can point to another copy.
 
@@ -44,15 +47,15 @@ Photos and videos go into the `catture` folder beside the program.
 
 ## Controls in the screen window
 
-| Vita | Keyboard | Gamepad |
-|---|---|---|
-| D-pad | arrows | d-pad |
-| Cross / Circle / Square / Triangle | X / C / S / D | A / B / X / Y |
-| L / R | Q / E | LB / RB |
-| Start / Select | Enter / Backspace | Start / Back |
-| PS | P | Guide |
-| Sticks | | both sticks |
-| Front touch | mouse (click and drag) | |
+| Vita | Keyboard | Xbox pad | DualSense |
+|---|---|---|---|
+| D-pad | arrows | d-pad | d-pad |
+| Cross / Circle / Square / Triangle | X / C / S / D | A / B / X / Y | the same |
+| L / R | Q / E | LB / RB | L1 / R1 |
+| Start / Select | Enter / Backspace | Start / Back | Options / Create |
+| PS | P | (Windows doesn't pass it) | PS |
+| Sticks | | both sticks | both sticks |
+| Front touch | mouse (click and drag) | | touchpad |
 
 ## License
 
