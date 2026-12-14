@@ -20,6 +20,7 @@ class XPAD(ctypes.Structure):
                 ('lx', ctypes.c_int16), ('ly', ctypes.c_int16), ('rx', ctypes.c_int16), ('ry', ctypes.c_int16)]
 try: XI = ctypes.windll.xinput1_4
 except OSError: XI = None
+_DS = None # DualSense read directly (dualsense.py), started with the first screen window
 
 _RTX = None
 def scheda_rtx():
@@ -101,7 +102,11 @@ class Schermo(threading.Thread):
             try: r.stdin.write(b)
             except Exception: break
     def _comandi(self):
+        global _DS
         giu = set(); leve = {}; toc = None
+        if _DS is None:
+            try: from dualsense import DualSense; _DS = DualSense()
+            except Exception as e: self.dico('DualSense: %s' % e)
         while self.vivo:
             time.sleep(.008)
             h = U.FindWindowW(None, TITOLO); mio = h and U.GetForegroundWindow() == h
@@ -115,10 +120,15 @@ class Schermo(threading.Thread):
                     if p.b & m: ora.add(t)
                 for nome, x, y in (('left-stick', p.lx, p.ly), ('right-stick', p.rx, p.ry)):
                     if abs(x) > 6000 or abs(y) > 6000: lv[nome] = ((x + 32768) >> 8 & 0xF8, (32767 - y) >> 8 & 0xF8)
+            d = _DS.stato() if mio and _DS else None # DualSense (Windows driver, no Steam needed): added to the rest
+            if d:
+                ora |= d[0]
+                for nome, v in d[1].items(): lv.setdefault(nome, v)
             c = ['press ' + t for t in ora - giu] + ['release ' + t for t in giu - ora]
             for nome in ('left-stick', 'right-stick'):
                 if lv.get(nome) != leve.get(nome): c.append('press %s %d %d' % ((nome,) + lv[nome]) if nome in lv else 'release ' + nome)
             mt = self.mouse if mio else None
+            if mt is None and d and d[2]: mt = d[2] # DualSense touchpad = front touch screen
             if mt != toc: c.append('press front-touch 0 %d %d' % mt if mt else 'release front-touch 0'); toc = mt
             giu, leve = ora, lv
             if c:
