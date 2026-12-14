@@ -41,7 +41,7 @@ def nome(est):
 class App(tk.Tk):
     def __init__(self):
         super().__init__(); self.title('Vita'); self.resizable(False, False); self.configure(bg='#16213a', padx=14, pady=12)
-        from schermo import Linea; self.sch = None; self.linea = Linea(); self.q = queue.Queue(); self.occupato = False
+        from schermo import Linea; self.sch = self.pad = None; self.linea = Linea(); self.q = queue.Queue(); self.occupato = False
         self.misura = tk.StringVar(value=list(MISURE)[1]) # Nitido: risoluzione vera della Vita
         def b(t, f, r, c, **k):
             x = tk.Button(self, text=t, command=f, width=20, height=2, font=('Segoe UI', 11), bg='#24416e', fg='white', activebackground='#35609f', relief='flat', **k)
@@ -50,7 +50,7 @@ class App(tk.Tk):
         b('Foto', self.foto, 1, 0); b('Apri la cartella', lambda: (os.makedirs(OUT, exist_ok=True), os.startfile(OUT)), 1, 1)
         b('Manda file alla Vita', self.manda, 2, 0); b('Prendi file dalla Vita', self.prendi, 2, 1)
         b('Spegni schermo Vita', lambda: self.cmd('screen off'), 3, 0); b('Accendi schermo Vita', lambda: self.cmd('screen on'), 3, 1)
-        b('Riavvia la Vita', self.riavvia, 4, 0); b('Esci', self.chiudi, 4, 1)
+        b('Sblocca la Vita', self.sblocca, 4, 0); b('Riavvia la Vita', self.riavvia, 4, 1)
         m = tk.OptionMenu(self, self.misura, *MISURE); m.configure(bg='#16213a', fg='white', relief='flat', highlightthickness=0); m.grid(row=5, column=0)
         self.rtx = tk.BooleanVar(value=True) # finestra con RTX Super Resolution + HDR (mpv sulla scheda NVIDIA)
         tk.Checkbutton(self, text='RTX (nitidezza + HDR)', variable=self.rtx, bg='#16213a', fg='white', selectcolor='#24416e', activebackground='#16213a',
@@ -60,7 +60,11 @@ class App(tk.Tk):
                  troughcolor='#24416e', highlightthickness=0).grid(row=6, column=0, pady=(4, 0))
         tk.Checkbutton(self, text='Muto', variable=self.muto, command=self.suono, bg='#16213a', fg='white', selectcolor='#24416e', activebackground='#16213a',
                        font=('Segoe UI', 11)).grid(row=6, column=1)
-        self.l = tk.Label(self, text='Pronto', bg='#16213a', fg='#b9c7e6', font=('Segoe UI', 10), wraplength=400); self.l.grid(row=7, column=0, columnspan=2, pady=(6, 0))
+        self.due = tk.BooleanVar(value=False) # two players: Xbox = player 1, DualSense = player 2
+        tk.Checkbutton(self, text='2 giocatori (Xbox + DualSense)', variable=self.due, command=lambda: [setattr(x, 'due', self.due.get()) for x in (self.sch, self.pad) if x], bg='#16213a', fg='white', selectcolor='#24416e', activebackground='#16213a',
+                       font=('Segoe UI', 11)).grid(row=7, column=0, columnspan=2)
+        self.l = tk.Label(self, text='Pronto', bg='#16213a', fg='#b9c7e6', font=('Segoe UI', 10), wraplength=400); self.l.grid(row=8, column=0, columnspan=2, pady=(6, 0))
+        tk.Button(self, text='Esci', command=self.chiudi, width=20, height=1, font=('Segoe UI', 10), bg='#24416e', fg='white', activebackground='#35609f', relief='flat').grid(row=9, column=0, columnspan=2, pady=5)
         self.protocol('WM_DELETE_WINDOW', self.chiudi); self.after(150, self.giro)
     def livello(self): return 0 if self.muto.get() else self.vol.get()
     def suono(self):
@@ -69,6 +73,9 @@ class App(tk.Tk):
     def giro(self):
         while not self.q.empty(): self.q.get()()
         on = self.acceso(); reg = on and self.sch.rec
+        if (on or self.occupato) and self.pad: self.pad.vivo = False; self.pad = None # the screen window has its own (with keyboard and mouse); files need the port
+        elif not on and not (self.pad and self.pad.acceso()) and not self.occupato and not (self.sch and getattr(self.sch, 'tc', None) and self.sch.tc.is_alive()):
+            from schermo import Pad; self.pad = Pad(self.linea, self.dico); self.pad.due = self.due.get()
         self.b_sch.configure(text='■  Chiudi schermo' if on else '▶  Guarda la Vita')
         self.b_reg.configure(text='■  Ferma registrazione' if reg else '●  Registra', bg='#8a2433' if reg else '#24416e')
         self.after(150, self.giro)
@@ -77,6 +84,8 @@ class App(tk.Tk):
         if self.occupato: return self.dico('Un attimo, sto finendo...')
         self.occupato = True
         def t():
+            p = self.pad # the pads stop first (and let go of their buttons): files and the screen need the port
+            if p: p.vivo = False; p.t.join(5)
             try: f()
             except Exception as e: self.dico('Errore: %s' % e)
             self.occupato = False
@@ -85,7 +94,7 @@ class App(tk.Tk):
         from schermo import Schermo
         v, a = prepara(self.dico)
         if self.acceso(): return
-        self.sch = Schermo(v, a, m, self.dico, nome, self.linea); self.sch.vol = self.livello(); self.sch.rtx = self.rtx.get(); self.sch.start()
+        self.sch = Schermo(v, a, m, self.dico, nome, self.linea); self.sch.vol = self.livello(); self.sch.rtx = self.rtx.get(); self.sch.due = self.due.get(); self.sch.start()
         for _ in range(100):
             if self.sch.n or not self.sch.is_alive(): break
             time.sleep(.1)
@@ -107,6 +116,15 @@ class App(tk.Tk):
         self.fai(f)
     def cmd(self, c):
         self.fai(lambda: self.dico(self.linea.cmd(c).strip()))
+    def sblocca(self): # schermata di blocco: tasto PS, poi si trascina l'angolo in alto a destra verso il centro
+        def f():
+            c = self.linea.cmd; c('press ps'); time.sleep(.2); c('release ps'); time.sleep(1)
+            x0, y0, x1, y1 = 1805, 109, 864, 653 # tocco frontale 1920x1088
+            c('press front-touch 0 %d %d' % (x0, y0)); time.sleep(.08)
+            for i in range(1, 13):
+                c('press front-touch 0 %d %d' % (x0 + (x1 - x0) * i // 12, y0 + (y1 - y0) * i // 12)); time.sleep(.03)
+            time.sleep(.08); c('release front-touch 0'); self.dico('Vita sbloccata')
+        self.fai(f)
     def riavvia(self):
         if messagebox.askyesno('Vita', 'Riavvio la Vita?'): self.ferma(); self.cmd('reboot')
     def manda(self):
@@ -119,6 +137,7 @@ class App(tk.Tk):
         if p: self.fai(lambda: (self.linea.chiudi(), prendi(p, self.dico)))
     def ferma(self):
         if self.acceso(): self.sch.vivo = False; self.sch.join(6)
+        if self.pad: self.pad.vivo = False; self.pad.t.join(2) # (lets go of any button still held)
     def chiudi(self): self.ferma(); self.destroy()
 
 def crea(v, d):

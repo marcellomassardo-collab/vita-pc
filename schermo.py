@@ -18,8 +18,8 @@ PAD = {1: 'up', 2: 'down', 4: 'left', 8: 'right', 0x10: 'start', 0x20: 'select',
 class XPAD(ctypes.Structure):
     _fields_ = [('n', ctypes.c_uint32), ('b', ctypes.c_uint16), ('lt', ctypes.c_uint8), ('rt', ctypes.c_uint8),
                 ('lx', ctypes.c_int16), ('ly', ctypes.c_int16), ('rx', ctypes.c_int16), ('ry', ctypes.c_int16)]
-try: XI = ctypes.windll.xinput1_4
-except OSError: XI = None
+try: XI = ctypes.windll.xinput1_4; XGET = XI[100] # XInputGetStateEx: like XInputGetState, plus the Xbox button (0x400)
+except (OSError, AttributeError): XI = XGET = None
 _DS = None # DualSense read directly (dualsense.py), started with the first screen window
 
 _RTX = None
@@ -101,6 +101,7 @@ class Schermo(threading.Thread):
             u = n
             try: r.stdin.write(b)
             except Exception: break
+    due = False # two players: Xbox pad = player 1, DualSense = player 2 (set by the app)
     def _comandi(self):
         global _DS
         giu = set(); leve = {}; toc = None
@@ -114,14 +115,19 @@ class Schermo(threading.Thread):
             if mio:
                 for k, t in TASTI.items():
                     if U.GetAsyncKeyState(k) & 0x8000: ora.add(t)
-            p = XPAD()
-            if mio and XI and XI.XInputGetState(0, ctypes.byref(p)) == 0:
+            p = XPAD(); xbox = False
+            if XI and XGET(0, ctypes.byref(p)) == 0: # pads work with the window behind too (the keyboard only when it is in front)
+                xbox = True
                 for m, t in PAD.items():
                     if p.b & m: ora.add(t)
                 for nome, x, y in (('left-stick', p.lx, p.ly), ('right-stick', p.rx, p.ry)):
                     if abs(x) > 6000 or abs(y) > 6000: lv[nome] = ((x + 32768) >> 8 & 0xF8, (32767 - y) >> 8 & 0xF8)
-            d = _DS.stato() if mio and _DS else None # DualSense (Windows driver, no Steam needed): added to the rest
-            if d:
+            d = _DS.stato() if _DS else None # DualSense (Windows driver, no Steam needed): added to the rest
+            if d and self.due and xbox: # two players: the DualSense is the second (controller port 1), buttons only; its left stick = d-pad
+                ora |= {'p2-' + t for t in d[0] if t != 'ps'} | ({'ps'} & d[0]) # PS button = Vita home, for either player
+                x, y = d[1].get('left-stick', (128, 128))
+                ora |= {'p2-' + t for t, su in (('left', x < 64), ('right', x > 192), ('up', y < 64), ('down', y > 192)) if su}
+            elif d:
                 ora |= d[0]
                 for nome, v in d[1].items(): lv.setdefault(nome, v)
             c = ['press ' + t for t in ora - giu] + ['release ' + t for t in giu - ora]
@@ -129,14 +135,16 @@ class Schermo(threading.Thread):
                 if lv.get(nome) != leve.get(nome): c.append('press %s %d %d' % ((nome,) + lv[nome]) if nome in lv else 'release ' + nome)
             mt = self.mouse if mio else None
             if mt is None and d and d[2]: mt = d[2] # DualSense touchpad = front touch screen
-            if mt != toc: c.append('press front-touch 0 %d %d' % mt if mt else 'release front-touch 0'); toc = mt
-            giu, leve = ora, lv
+            if mt != toc: c.append('press front-touch 0 %d %d' % mt if mt else 'release front-touch 0')
             if c:
                 try: self.linea.cmd('; '.join(c))
-                except Exception as e: self.dico('Comandi: %s' % e)
+                except Exception as e: self.dico('Comandi: %s' % e); time.sleep(.5); continue # (not sent: the same change goes again next time)
             else: self.linea.riposo()
-        try: self.linea.cmd('; '.join(['release ' + t for t in giu] + ['release ' + t for t in leve] + (['release front-touch 0'] if toc else [])) or 'version')
-        except Exception: pass
+            giu, leve, toc = ora, lv, mt # what the Vita now holds
+        fine = ['release ' + t for t in giu] + ['release ' + t for t in leve] + (['release front-touch 0'] if toc else [])
+        for _ in range(3 if fine else 0): # let go of anything still held, or it stays held on the Vita
+            try: self.linea.cmd('; '.join(fine)); break
+            except Exception: time.sleep(.5)
         self.linea.chiudi()
     def _topo(self, e, x, y, fl, _):
         if e == cv2.EVENT_LBUTTONDOWN or (e == cv2.EVENT_MOUSEMOVE and self.mouse):
@@ -196,7 +204,7 @@ class Schermo(threading.Thread):
             return self._run_mpv()
         try:
             cv2.namedWindow(TITOLO, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL); cv2.resizeWindow(TITOLO, 1280, 725); cv2.setMouseCallback(TITOLO, self._topo)
-            threading.Thread(target=self._comandi, daemon=True).start()
+            self.tc = threading.Thread(target=self._comandi, daemon=True); self.tc.start()
             u = 0; pieno = False; f2 = f3 = f1 = False; t0 = time.monotonic()
             while self.vivo:
                 with self.nuova:
@@ -207,6 +215,8 @@ class Schermo(threading.Thread):
                 k = cv2.waitKeyEx(1); mio = U.GetForegroundWindow() == U.FindWindowW(None, TITOLO)
                 g = lambda c: bool(mio and U.GetAsyncKeyState(c) & 0x8000)
                 if k == 27: break
+                hw = U.FindWindowW(None, TITOLO)
+                if hw and U.IsZoomed(hw) and not pieno: U.ShowWindow(hw, 9); pieno = True; cv2.setWindowProperty(TITOLO, cv2.WND_PROP_FULLSCREEN, 1) # maximize = full screen
                 if g(0x7A) and not f1: pieno = not pieno; cv2.setWindowProperty(TITOLO, cv2.WND_PROP_FULLSCREEN, 1 if pieno else 0)
                 f1 = g(0x7A)
                 if g(0x71) and not f2: self.foto()
@@ -229,7 +239,7 @@ class Schermo(threading.Thread):
         p = None
         try:
             p = self._mpv()
-            threading.Thread(target=self._comandi, daemon=True).start()
+            self.tc = threading.Thread(target=self._comandi, daemon=True); self.tc.start()
             u = 0; f2 = f3 = False; t0 = time.monotonic(); h = 0
             while self.vivo and p.poll() is None:
                 with self.nuova:
@@ -241,6 +251,8 @@ class Schermo(threading.Thread):
                     except Exception: break
                 if not h: h = U.FindWindowW(None, TITOLO)
                 self._topo_mpv(h)
+                if h and U.IsZoomed(h): # the maximize button = full screen without the title bar (F11 brings the window back)
+                    U.ShowWindow(h, 9); U.PostMessageW(h, 0x100, 0x7A, 0x00570001); U.PostMessageW(h, 0x101, 0x7A, 0xC0570001)
                 mio = h and U.GetForegroundWindow() == h
                 g = lambda c: bool(mio and U.GetAsyncKeyState(c) & 0x8000)
                 if g(0x71) and not f2: self.foto()
@@ -259,3 +271,12 @@ class Schermo(threading.Thread):
                 except Exception: pass
                 try: p.wait(3)
                 except Exception: p.kill()
+
+class Pad:
+    """The PC pads (and their PS/Xbox button) without the screen window: the Vita is played on its own screen."""
+    due = False; mouse = None
+    def __init__(self, linea, dico=lambda s: None):
+        self.linea, self.dico, self.vivo = linea, dico, True
+        self.t = threading.Thread(target=self._comandi, daemon=True); self.t.start()
+    _comandi = Schermo._comandi
+    def acceso(self): return self.t.is_alive()
