@@ -52,9 +52,9 @@ HAT = {0: {'up'}, 1: {'up', 'right'}, 2: {'right'}, 3: {'down', 'right'}, 4: {'d
 def _decodifica(r):
     """Report -> (buttons, sticks). USB 0x01 (64 bytes) and Bluetooth 0x31 share the layout (Bluetooth one byte later);
     the short Bluetooth 0x01 report (before the full mode is asked for) has its own."""
-    if r[0] == 0x01 and len(r) >= 64: o = 1; b0, b1, b2 = r[8], r[9], r[10]
+    if r[0] == 0x01 and len(r) == 64: o = 1; b0, b1, b2 = r[8], r[9], r[10] # USB (the short Bluetooth 0x01 comes padded to 78)
     elif r[0] == 0x31 and len(r) >= 12: o = 2; b0, b1, b2 = r[9], r[10], r[11]
-    elif r[0] == 0x01 and len(r) >= 10: o = 1; b0, b1, b2 = r[5], r[6], r[7]
+    elif r[0] == 0x01 and len(r) >= 10: o = 1; b0, b1, b2 = r[5], r[6], r[7]; r = r[:10] # (no touchpad in it)
     else: return None
     lx, ly, rx, ry = r[o], r[o + 1], r[o + 2], r[o + 3]
     toc = None # touchpad, first finger: 4 bytes at 32 after the sticks (bit 7 of the first = not touching), 1920 x 1080
