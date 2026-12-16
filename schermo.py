@@ -166,7 +166,7 @@ class Schermo(threading.Thread):
     def volume(self, v):
         v = max(0, min(100, int(v)))
         if v != self.vol: self.vol = v; self._ascolta()
-    sopra = vsync = False; rtx = True # always on top; V-Sync; RTX Super Resolution and HDR
+    sopra = False; vsync = rtx = True # always on top; V-Sync; RTX Super Resolution and HDR
     def _visore(self):
         return subprocess.Popen([VISTA, str(self.W), str(self.H), TITOLO, '--capture=' + self.video] + os.environ.get('VISTA_OPZ', '').split() + ['--top'] * self.sopra + ['--vsync'] * self.vsync + ['--monitor=' + os.environ.get('VITA_SCREEN', '0')] + ([] if self.rtx and scheda_rtx() else ['--norsr', '--nohdr']),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN, bufsize=0)

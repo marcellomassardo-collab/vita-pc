@@ -110,6 +110,21 @@ static void reader() {
 	}
 }
 
+// PSP pictures come at 480x272 doubled by the Vita: super resolution would sharpen the doubled pixels (and the dots of 16-bit colour).
+// Seen from the edges: in a doubled picture there are none inside a pair of columns or rows, only between pairs. Then each 2x2 becomes one pixel again.
+static int SW, SH; static std::vector<BYTE> half;
+static bool doubled(const BYTE *p) {
+	static bool is = false; static int votes = 0; int in = 0, out = 0; const int T = 24;
+	for (int y = 0; y + 2 < H; y += 4) { const BYTE *a = p + (size_t)y * W, *b = a + W, *c = b + W; for (int x = 0; x + 2 < W; x += 2) { in += (abs(a[x] - a[x + 1]) > T) + (abs(a[x] - b[x]) > T); out += (abs(a[x + 1] - a[x + 2]) > T) + (abs(b[x] - c[x]) > T); } }
+	bool now = in + out < 100 ? is : in * 4 < out; votes = now != is ? votes + 1 : 0; if (votes >= 3) { is = now; votes = 0; } return is;
+}
+static const BYTE *halve(const BYTE *p) {
+	int w = W / 2, h = H / 2; half.resize((size_t)w * h * 3 / 2); BYTE *o = half.data(); const BYTE *c = p + (size_t)W * H;
+	for (int y = 0; y < h; y++, o += w) { const BYTE *a = p + (size_t)2 * y * W, *b = a + W; for (int x = 0; x < w; x++) o[x] = (BYTE)((a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1] + 2) >> 2); }
+	for (int y = 0; y < h / 2; y++, o += w) { const BYTE *a = c + (size_t)2 * y * W, *b = a + W; for (int x = 0; x < w; x += 2) for (int k = 0; k < 2; k++) o[x + k] = (BYTE)((a[2 * x + k] + a[2 * x + 2 + k] + b[2 * x + k] + b[2 * x + 2 + k] + 2) >> 2); }
+	return half.data();
+}
+
 struct Video {
 	ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx; ComPtr<ID3D11VideoDevice> vdev; ComPtr<ID3D11VideoContext1> vctx; ComPtr<IDXGIFactory6> fac;
 	ComPtr<IDXGISwapChain3> sc; ComPtr<ID3D11VideoProcessorEnumerator> en; ComPtr<ID3D11VideoProcessor> vp; ComPtr<ID3D11Texture2D> tex, up; ComPtr<ID3D11VideoProcessorInputView> iv;
@@ -120,7 +135,10 @@ struct Video {
 		CK(D3D11CreateDevice(a.Get(), a ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, 0, D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, 0, 0, D3D11_SDK_VERSION, &dev, 0, &ctx));
 		CK(dev.As(&vdev)); ComPtr<ID3D11VideoContext> v; CK(ctx.As(&v)); CK(v.As(&vctx));
 		ComPtr<IDXGIDevice1> dd; CK(dev.As(&dd)); dd->SetMaximumFrameLatency(1); dd->SetGPUThreadPriority(7);
-		D3D11_TEXTURE2D_DESC t = {}; t.Width = W; t.Height = H; t.MipLevels = t.ArraySize = 1; t.Format = DXGI_FORMAT_NV12; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_DECODER;
+		return source(W, H);
+	}
+	bool source(int w, int h) {
+		SW = w; SH = h; tex.Reset(); up.Reset(); D3D11_TEXTURE2D_DESC t = {}; t.Width = SW; t.Height = SH; t.MipLevels = t.ArraySize = 1; t.Format = DXGI_FORMAT_NV12; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_DECODER;
 		CK(dev->CreateTexture2D(&t, 0, &tex)); t.BindFlags = 0; t.Usage = D3D11_USAGE_STAGING; t.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; CK(dev->CreateTexture2D(&t, 0, &up)); return true;
 	}
 	bool screenHdr() {
@@ -135,35 +153,35 @@ struct Video {
 		if (!sc) {
 			DXGI_SWAP_CHAIN_DESC1 d = {}; d.Width = cw; d.Height = ch; d.Format = f; d.SampleDesc.Count = 1; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = 4; d.Scaling = DXGI_SCALING_NONE; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; d.Flags = flags;
 			ComPtr<IDXGISwapChain1> s; CK(fac->CreateSwapChainForHwnd(dev.Get(), win, &d, 0, 0, &s)); CK(s.As(&sc)); fac->MakeWindowAssociation(win, DXGI_MWA_NO_ALT_ENTER);
-		} else { ctx->ClearState(); CK(sc->ResizeBuffers(4, cw, ch, f, flags)); }
+		} else { DXGI_SWAP_CHAIN_DESC1 o; CK(sc->GetDesc1(&o)); if (o.Width != cw || o.Height != ch || o.Format != f) { ctx->ClearState(); CK(sc->ResizeBuffers(4, cw, ch, f, flags)); } }
 		sc->SetColorSpace1(hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-		D3D11_VIDEO_PROCESSOR_CONTENT_DESC c = {D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, {60, 1}, (UINT)W, (UINT)H, {60, 1}, cw, ch, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL};
+		D3D11_VIDEO_PROCESSOR_CONTENT_DESC c = {D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, {60, 1}, (UINT)SW, (UINT)SH, {60, 1}, cw, ch, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL};
 		vp.Reset(); en.Reset(); iv.Reset(); CK(vdev->CreateVideoProcessorEnumerator(&c, &en)); CK(vdev->CreateVideoProcessor(en.Get(), 0, &vp));
 		D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC i = {}; i.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D; CK(vdev->CreateVideoProcessorInputView(tex.Get(), en.Get(), &i, &iv));
 		vctx->VideoProcessorSetStreamFrameFormat(vp.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE); vctx->VideoProcessorSetStreamAutoProcessingMode(vp.Get(), 0, FALSE);
 		vctx->VideoProcessorSetStreamColorSpace1(vp.Get(), 0, SPACE_IN); vctx->VideoProcessorSetOutputColorSpace1(vp.Get(), hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
 		D3D11_VIDEO_COLOR black = {}; black.RGBA.A = 1; vctx->VideoProcessorSetOutputBackgroundColor(vp.Get(), FALSE, &black);
-		double s = std::min(cw / (double)W, ch / (double)H); LONG w = std::lround(W * s), h = std::lround(H * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
-		RECT src = {0, 0, W, H}, dst = {x, y, x + w, y + h}, all = {0, 0, (LONG)cw, (LONG)ch};
+		double s = std::min(cw / (double)SW, ch / (double)SH); LONG w = std::lround(SW * s), h = std::lround(SH * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
+		RECT src = {0, 0, SW, SH}, dst = {x, y, x + w, y + h}, all = {0, 0, (LONG)cw, (LONG)ch};
 		vctx->VideoProcessorSetStreamSourceRect(vp.Get(), 0, TRUE, &src); vctx->VideoProcessorSetStreamDestRect(vp.Get(), 0, TRUE, &dst); vctx->VideoProcessorSetOutputTargetRect(vp.Get(), TRUE, &all);
 		static const GUID PPE = {0xd43ce1b3, 0x1f4b, 0x48ac, {0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7}}, THDR = {0xfdd62bb4, 0x620b, 0x4fd7, {0x9a, 0xb3, 0x1e, 0x59, 0xd0, 0xd5, 0x44, 0xb3}};
 		struct { UINT v, m, on; } a = {1, 2, rsr && s > 1.0}; HRESULT h1 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &PPE, sizeof a, &a), h2 = S_FALSE; UINT can = 0;
 		if (hdr) { vctx->VideoProcessorGetStreamExtension(vp.Get(), 0, &THDR, sizeof can, &can); struct { UINT v, m, on : 1, res : 31; } b = {4, 3, 1, 0}; h2 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &THDR, sizeof b, &b); }
-		fprintf(stderr, "window %ux%u, super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
+		fprintf(stderr, "window %ux%u, picture %dx%d, super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, SW, SH, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
 	}
 	static constexpr DXGI_COLOR_SPACE_TYPE SPACE_IN = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 	LONGLONG lastP = 0; double tu = 0, tb = 0, tp = 0; // where the time goes (--stats)
 	bool draw(const BYTE *p) {
-		LONGLONG a = now();
+		LONGLONG a = now(); bool two = doubled(p); if (two != (SW != W)) { if (!source(two ? W / 2 : W, two ? H / 2 : H) || !size()) return false; } if (two) p = halve(p);
 		D3D11_MAPPED_SUBRESOURCE m; CK(ctx->Map(up.Get(), 0, D3D11_MAP_WRITE, 0, &m));
-		for (int y = 0; y < H * 3 / 2; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, p + (size_t)y * W, W);
+		for (int y = 0; y < SH * 3 / 2; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, p + (size_t)y * SW, SW);
 		ctx->Unmap(up.Get(), 0); ctx->CopyResource(tex.Get(), up.Get()); tu += now() - a; return again();
 	}
-	bool again() { // without V-Sync a variable refresh screen follows the Vita's own rate
+	bool again() { // V-Sync: no tearing, and the newest picture takes the place of one still waiting, so nothing queues; without it a variable refresh screen follows the Vita's own rate
 		LONGLONG t = now();
 		ComPtr<ID3D11Texture2D> b; CK(sc->GetBuffer(0, IID_PPV_ARGS(&b))); D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC o = {}; o.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D; ComPtr<ID3D11VideoProcessorOutputView> ov;
 		CK(vdev->CreateVideoProcessorOutputView(b.Get(), en.Get(), &o, &ov)); D3D11_VIDEO_PROCESSOR_STREAM s = {}; s.Enable = TRUE; s.pInputSurface = iv.Get();
-		CK(vctx->VideoProcessorBlt(vp.Get(), ov.Get(), 0, 1, &s)); LONGLONG q = now(); tb += q - t; CK(vsync ? sc->Present(1, 0) : sc->Present(0, DXGI_PRESENT_ALLOW_TEARING)); lastP = now() - q; tp += lastP; return true;
+		CK(vctx->VideoProcessorBlt(vp.Get(), ov.Get(), 0, 1, &s)); LONGLONG q = now(); tb += q - t; CK(sc->Present(0, vsync ? 0 : DXGI_PRESENT_ALLOW_TEARING)); lastP = now() - q; tp += lastP; return true;
 	}
 };
 
