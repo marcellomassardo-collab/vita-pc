@@ -4,7 +4,8 @@ A small Windows program that shows and drives a PS Vita over the USB cable: live
 keyboard, a gamepad or the mouse (as the touch screen), take photos, record videos, send and fetch files, turn the
 Vita's screen off and on, restart it.
 
-The interface is in Italian.
+The screen window is made for playing from the PC: a frame is drawn the moment it arrives, with no queue. "Always on top" keeps
+it in front of the other windows.
 
 ## What runs on the Vita: two plugins
 
@@ -29,8 +30,9 @@ Vita: HENkaku/Enso with taiHEN. Tested on 3.65 Enso.
 - Python 3.8 or later, with `numpy` and `opencv-python` (`pip install numpy opencv-python`). tkinter comes with Python.
 - **ffmpeg and ffplay** on the PATH (video capture, recording, sound).
 - A USB cable to the Vita. Windows sees the serial port and the camera without extra drivers.
-- Optional: **mpv** for the "RTX" view (RTX Video Super Resolution and HDR on NVIDIA cards). Put it on the PATH or set
-  the `MPV` environment variable to `mpv.exe`; an `input.conf` in `portable_config` beside it is used.
+- For the screen window, `vista.exe`: run `vista/build.bat` once (Visual Studio 2022 with the C++ tools). Without it the
+  program falls back to ffmpeg and a plain OpenCV window, which is slower.
+- Optional: an NVIDIA RTX card, for RTX Video Super Resolution and RTX Video HDR (HDR on in Windows for that screen).
 - Optional: a gamepad. Xbox-type pads (XInput) and the **DualSense** / DualSense Edge are read natively, over USB or
   Bluetooth, with the Windows driver alone (no Steam or DS4Windows needed).
 
@@ -38,12 +40,18 @@ Vita: HENkaku/Enso with taiHEN. Tested on 3.65 Enso.
 
 - `vita.pyw`: the window with the buttons (double-click it, or make a desktop shortcut).
 - `schermo.py`: the screen window, sound, recording and the controls.
+- `vista/vista.cpp`: the viewer. It reads the Vita's camera (DirectShow), draws with Direct3D 11 and passes the same
+  frames to `schermo.py` for photos and recordings. `vista.exe 960 544 "PS Vita" --capture=vitastream --stats` runs it alone.
+  It keeps no queue: a picture is on screen well under a frame after it arrives. At 960x544 it uses vitastream's light
+  format when the plugin has it (800x544 in the camera's list: full sharpness, colour with half the rows, about 10 ms
+  less delay); `--plain` asks for the full one. «V-Sync» is off by default because it can add up to a frame; without it,
+  a variable refresh screen follows the Vita. `--monitor=N` (or the `VITA_SCREEN` variable for the whole program) picks the screen.
 - `dualsense.py`: reads the DualSense straight from Windows HID (buttons, sticks, touchpad). `python dualsense.py`
   prints what it reads, to check the pad.
 - `vcusb.py`: talks to vitacompanion over USB. It's the copy from the fork's `tools/` folder (MIT,
   devnoname120 and contributors). `VCUSB_DIR` can point to another copy.
 
-Photos and videos go into the `catture` folder beside the program.
+Photos and videos go into the `captures` folder beside the program.
 
 ## Controls in the screen window
 

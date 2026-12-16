@@ -6,9 +6,8 @@ sys.path.insert(0, os.environ.get('VCUSB_DIR', os.path.dirname(os.path.abspath(_
 import vcusb
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 TITOLO = 'PS Vita'
-# finestra disegnata da mpv sulla scheda NVIDIA: RTX Video Super Resolution + RTX Video HDR (driver), se c'e' mpv
-# mpv (optional, for the RTX upscaling view): MPV = path of mpv.exe, its portable_config folder beside it
-MPV = os.environ.get('MPV', shutil.which('mpv') or 'mpv.exe'); MPV_CONF = os.path.join(os.path.dirname(MPV), 'portable_config')
+# vista.exe (folder vista/) draws each frame the moment it arrives, with RTX Video Super Resolution and HDR; without it, a plain OpenCV window
+VISTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vista.exe')
 U = ctypes.windll.user32
 #        tasto Windows -> Vita
 TASTI = {0x25: 'left', 0x26: 'up', 0x27: 'right', 0x28: 'down', 0x58: 'cross', 0x43: 'circle', 0x53: 'square', 0x44: 'triangle',
@@ -24,7 +23,7 @@ _DS = None # DualSense read directly (dualsense.py), started with the first scre
 
 _RTX = None
 def scheda_rtx():
-    """C'e' una scheda NVIDIA RTX (VSR e RTX HDR del driver)? Senza, resta la finestra normale."""
+    """Is there an NVIDIA RTX card (its driver has Super Resolution and RTX HDR)?"""
     global _RTX
     if _RTX is None:
         try: _RTX = 'RTX' in subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'], capture_output=True, text=True,
@@ -60,11 +59,16 @@ class Schermo(threading.Thread):
         super().__init__(daemon=True)
         self.video, self.audio, self.dico, self.nome, self.linea = video, audio, dico, nome, linea or Linea()
         self.W, self.H = map(int, misura.split('x')); self.N = self.W * self.H * 3 // 2
-        self.vol = 0; self.s = None; self.img = None; self.n = 0; self.vivo = True; self.nuova = threading.Condition(); self.rec = None; self.file_rec = None; self.persi = 0
+        self.vol = 0; self.s = None; self.img = None; self.n = 0; self.vivo = True; self.nuova = threading.Condition(); self.rec = None; self.file_rec = None; self.persi = 0; self.pronto = threading.Event()
     def _leggi(self):
+        if os.path.exists(VISTA): self.f = self._visore(); self.pronto.set() # reads the camera itself and passes the frames on
+        else: self._ffmpeg()
+        self._riempi()
+    def _ffmpeg(self):
         self.f = subprocess.Popen(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-f', 'dshow', '-rtbufsize', '16M',
             '-video_size', '%dx%d' % (self.W, self.H), '-framerate', '60', '-i', 'video=' + self.video, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'nv12', '-'],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    def _riempi(self):
         while self.vivo:
             b = bytearray(self.N); m = memoryview(b); k = 0
             while k < self.N:
@@ -76,7 +80,7 @@ class Schermo(threading.Thread):
         with self.nuova: self.nuova.notify_all()
     def foto(self):
         if self.img is None: return
-        n = self.nome('png'); cv2.imencode('.png', self._bgr())[1].tofile(n); self.dico('Foto: ' + os.path.basename(n))
+        n = self.nome('png'); cv2.imencode('.png', self._bgr())[1].tofile(n); self.dico('Photo: ' + os.path.basename(n))
     def _bgr(self): return cv2.cvtColor(np.frombuffer(self.img, np.uint8).reshape(self.H * 3 // 2, self.W), cv2.COLOR_YUV2BGR_NV12)
     def registra(self):
         if self.rec:
@@ -85,13 +89,13 @@ class Schermo(threading.Thread):
             except Exception: pass
             try: r.wait(8)
             except Exception: r.kill()
-            self.dico('Registrazione salvata: ' + os.path.basename(self.file_rec)); self.file_rec = None; return
+            self.dico('Recording saved: ' + os.path.basename(self.file_rec)); self.file_rec = None; return
         self.file_rec = self.nome('mp4')
         a = ['-f', 'dshow', '-thread_queue_size', '512', '-audio_buffer_size', '50', '-i', 'audio=' + self.audio] if self.audio else []
         self.rec = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-thread_queue_size', '64', '-use_wallclock_as_timestamps', '1', '-f', 'rawvideo', '-pix_fmt', 'nv12',
             '-video_size', '%dx%d' % (self.W, self.H), '-framerate', '60', '-i', '-'] + a + ['-fps_mode', 'cfr', '-r', '60', '-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '20',
             '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', self.file_rec], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN)
-        threading.Thread(target=self._scrivi, args=(self.rec,), daemon=True).start(); self.dico('Sto registrando')
+        threading.Thread(target=self._scrivi, args=(self.rec,), daemon=True).start(); self.dico('Recording')
     def _scrivi(self, r):
         u = -1
         while self.vivo and self.rec is r:
@@ -138,7 +142,7 @@ class Schermo(threading.Thread):
             if mt != toc: c.append('press front-touch 0 %d %d' % mt if mt else 'release front-touch 0')
             if c:
                 try: self.linea.cmd('; '.join(c))
-                except Exception as e: self.dico('Comandi: %s' % e); time.sleep(.5); continue # (not sent: the same change goes again next time)
+                except Exception as e: self.dico('Controls: %s' % e); time.sleep(.5); continue # (not sent: the same change goes again next time)
             else: self.linea.riposo()
             giu, leve, toc = ora, lv, mt # what the Vita now holds
         fine = ['release ' + t for t in giu] + ['release ' + t for t in leve] + (['release front-touch 0'] if toc else [])
@@ -162,32 +166,19 @@ class Schermo(threading.Thread):
     def volume(self, v):
         v = max(0, min(100, int(v)))
         if v != self.vol: self.vol = v; self._ascolta()
-    def _schermo_grande(self):
-        """Numero per mpv (stesso ordine di Windows) dello schermo piu' alto: il proiettore 4K HDR."""
-        hs = self._alti()
-        return hs.index(max(hs)) if hs else 0
-    def _alto_schermi(self): return max(self._alti() or [1080])
-    def _alti(self):
-        hs = []
-        P = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_long * 4), ctypes.c_void_p)
-        try: vecchio = U.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4)) # pixel veri (non quelli ridotti dal ridimensionamento di Windows)
-        except Exception: vecchio = None
-        U.EnumDisplayMonitors(None, None, P(lambda h, d, r, p: hs.append(r.contents[3] - r.contents[1]) or 1), None)
-        if vecchio: U.SetThreadDpiAwarenessContext(ctypes.c_void_p(vecchio))
-        return hs
-    def _mpv(self):
-        return subprocess.Popen([MPV, '--config-dir=' + MPV_CONF, '--no-config', '--input-conf=' + os.path.join(MPV_CONF, 'input.conf'),
-            '--no-input-default-bindings', '--title=' + TITOLO, '--force-window=yes', '--screen=%d' % self._schermo_grande(), '--fs-screen=%d' % self._schermo_grande(), '--geometry=1280x725', '--hidpi-window-scale=no', # (misura in pixel veri, come la finestra di prima)
-             '--osc=no', '--osd-level=0', '--audio=no',
-            '--cursor-autohide=no', '--profile=low-latency', '--untimed', '--vo=gpu-next', '--gpu-api=d3d11', '--d3d11-adapter=NVIDIA',
-            '--target-colorspace-hint=yes', '--scale=ewa_lanczossharp', '--dscale=mitchell',
-            # VSR porta l'immagine all'altezza dello schermo piu' alto, poi RTX HDR (tutti e due dal driver NVIDIA)
-            '--vf=d3d11vpp=scale=%g:scaling-mode=nvidia:nvidia-true-hdr' % max(1.0, round(self._alto_schermi() / self.H, 2)),
-           
-            '--demuxer=rawvideo', '--demuxer-rawvideo-w=%d' % self.W, '--demuxer-rawvideo-h=%d' % self.H, '--demuxer-rawvideo-mp-format=nv12',
-            '--demuxer-rawvideo-fps=60', '-'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
-    def _topo_mpv(self, h):
-        """Il touch con la finestra di mpv: il tasto sinistro e il cursore letti da Windows (immagine centrata nella finestra)."""
+    sopra = vsync = False; rtx = True # always on top; V-Sync; RTX Super Resolution and HDR
+    def _visore(self):
+        return subprocess.Popen([VISTA, str(self.W), str(self.H), TITOLO, '--capture=' + self.video] + os.environ.get('VISTA_OPZ', '').split() + ['--top'] * self.sopra + ['--vsync'] * self.vsync + ['--monitor=' + os.environ.get('VITA_SCREEN', '0')] + ([] if self.rtx and scheda_rtx() else ['--norsr', '--nohdr']),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN, bufsize=0)
+    def davanti(self, si): # always on top, on or off while the window is open
+        self.sopra = bool(si); h = U.FindWindowW(None, TITOLO)
+        if h: U.SetWindowPos(ctypes.c_void_p(h), ctypes.c_void_p(-1 if si else -2), 0, 0, 0, 0, 0x13)
+        if h and os.path.exists(VISTA): U.PostMessageW(h, 0x8000, int(self.sopra), 0)
+    def sincrono(self, si): # V-Sync, on or off while the window is open
+        self.vsync = bool(si); h = U.FindWindowW(None, TITOLO)
+        if h and os.path.exists(VISTA): U.PostMessageW(h, 0x8001, int(self.vsync), 0)
+    def _topo_visore(self, h):
+        """Touch in the viewer window: left button and cursor read from Windows (the picture is centred)."""
         if not (h and U.GetForegroundWindow() == h and U.GetAsyncKeyState(1) & 0x8000): self.mouse = None; return
         p = (ctypes.c_long * 2)(); r = (ctypes.c_long * 4)()
         U.GetCursorPos(p); U.ScreenToClient(h, p); U.GetClientRect(h, r)
@@ -200,10 +191,11 @@ class Schermo(threading.Thread):
         self.mouse = None
         threading.Thread(target=self._leggi, daemon=True).start()
         self._ascolta()
-        if getattr(self, 'rtx', False) and os.path.exists(MPV) and scheda_rtx():
-            return self._run_mpv()
+        if os.path.exists(VISTA):
+            return self._run_visore()
         try:
             cv2.namedWindow(TITOLO, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL); cv2.resizeWindow(TITOLO, 1280, 725); cv2.setMouseCallback(TITOLO, self._topo)
+            if self.sopra: cv2.setWindowProperty(TITOLO, cv2.WND_PROP_TOPMOST, 1)
             self.tc = threading.Thread(target=self._comandi, daemon=True); self.tc.start()
             u = 0; pieno = False; f2 = f3 = f1 = False; t0 = time.monotonic()
             while self.vivo:
@@ -224,7 +216,7 @@ class Schermo(threading.Thread):
                 if g(0x72) and not f3: self.registra()
                 f3 = g(0x72)
                 if u and time.monotonic() - t0 > 2 and cv2.getWindowProperty(TITOLO, cv2.WND_PROP_VISIBLE) < 1: break
-                if not u and time.monotonic() - t0 > 12: self.dico('Nessuna immagine dalla Vita: premi Riavvia e riprova'); break
+                if not u and time.monotonic() - t0 > 12: self.dico('No picture from the Vita: press Restart and try again'); break
         finally:
             self.vivo = False
             if self.rec: self.registra()
@@ -235,40 +227,32 @@ class Schermo(threading.Thread):
             except Exception: pass
             for _ in range(3): cv2.waitKey(1)
 
-    def _run_mpv(self):
+    def _run_visore(self):
         p = None
         try:
-            p = self._mpv()
+            self.pronto.wait(5); p = self.f
             self.tc = threading.Thread(target=self._comandi, daemon=True); self.tc.start()
             u = 0; f2 = f3 = False; t0 = time.monotonic(); h = 0
             while self.vivo and p.poll() is None:
                 with self.nuova:
                     if self.n == u: self.nuova.wait(.008)
-                    n, b = self.n, self.img
-                if n != u and b is not None:
-                    self.persi += n - u - 1; u = n
-                    try: p.stdin.write(b); p.stdin.flush()
-                    except Exception: break
+                    u = self.n
                 if not h: h = U.FindWindowW(None, TITOLO)
-                self._topo_mpv(h)
-                if h and U.IsZoomed(h): # the maximize button = full screen without the title bar (F11 brings the window back)
-                    U.ShowWindow(h, 9); U.PostMessageW(h, 0x100, 0x7A, 0x00570001); U.PostMessageW(h, 0x101, 0x7A, 0xC0570001)
+                self._topo_visore(h)
                 mio = h and U.GetForegroundWindow() == h
                 g = lambda c: bool(mio and U.GetAsyncKeyState(c) & 0x8000)
                 if g(0x71) and not f2: self.foto()
                 f2 = g(0x71)
                 if g(0x72) and not f3: self.registra()
                 f3 = g(0x72)
-                if not u and time.monotonic() - t0 > 12: self.dico('Nessuna immagine dalla Vita: premi Riavvia e riprova'); break
+                if not u and time.monotonic() - t0 > 12: self.dico('No picture from the Vita: press Restart and try again'); break
         finally:
             self.vivo = False
             if self.rec: self.registra()
             self._ascolta()
-            try: self.f.terminate()
-            except Exception: pass
             if p:
-                try: p.stdin.close()
-                except Exception: pass
+                h = U.FindWindowW(None, TITOLO)
+                if h: U.PostMessageW(h, 0x10, 0, 0) # (closes by itself, so it can stop the camera)
                 try: p.wait(3)
                 except Exception: p.kill()
 
