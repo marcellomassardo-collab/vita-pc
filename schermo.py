@@ -81,7 +81,9 @@ class Schermo(threading.Thread):
     def foto(self):
         if self.img is None: return
         n = self.nome('png'); cv2.imencode('.png', self._bgr())[1].tofile(n); self.dico('Photo: ' + os.path.basename(n))
-    def _bgr(self): return cv2.cvtColor(np.frombuffer(self.img, np.uint8).reshape(self.H * 3 // 2, self.W), cv2.COLOR_YUV2BGR_NV12)
+    def _bgr(self): # full range, BT.601: what the Vita sends (cv2's own NV12 conversion wants 16-235 and crushes blacks)
+        a = np.frombuffer(self.img, np.uint8).reshape(self.H * 3 // 2, self.W); c = cv2.resize(a[self.H:].reshape(self.H // 2, self.W // 2, 2), (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+        return cv2.cvtColor(cv2.merge([a[:self.H], c[:, :, 1], c[:, :, 0]]), cv2.COLOR_YCrCb2BGR)
     def registra(self):
         if self.rec:
             r, self.rec = self.rec, None
@@ -94,7 +96,7 @@ class Schermo(threading.Thread):
         a = ['-f', 'dshow', '-thread_queue_size', '512', '-audio_buffer_size', '50', '-i', 'audio=' + self.audio] if self.audio else []
         self.rec = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-thread_queue_size', '64', '-use_wallclock_as_timestamps', '1', '-f', 'rawvideo', '-pix_fmt', 'nv12',
             '-video_size', '%dx%d' % (self.W, self.H), '-framerate', '60', '-i', '-'] + a + ['-fps_mode', 'cfr', '-r', '60', '-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '20',
-            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', self.file_rec], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN)
+            '-vf', 'scale=in_range=full:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709,format=yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', '192k', '-shortest', self.file_rec], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN)
         threading.Thread(target=self._scrivi, args=(self.rec,), daemon=True).start(); self.dico('Recording')
     def _scrivi(self, r):
         u = -1

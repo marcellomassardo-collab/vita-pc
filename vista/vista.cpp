@@ -29,6 +29,7 @@
 #pragma comment(lib, "avrt")
 #pragma comment(lib, "shell32")
 #include <avrt.h>
+#include <emmintrin.h>
 #include <dshow.h>
 #pragma comment(lib, "strmiids")
 #pragma comment(lib, "ole32")
@@ -169,12 +170,29 @@ struct Video {
 		if (hdr) { vctx->VideoProcessorGetStreamExtension(vp.Get(), 0, &THDR, sizeof can, &can); struct { UINT v, m, on : 1, res : 31; } b = {4, 3, 1, 0}; h2 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &THDR, sizeof b, &b); }
 		fprintf(stderr, "window %ux%u, picture %dx%d, super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, SW, SH, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
 	}
+	// The Vita sends full range with the BT.601 matrix (as JPEG does); super resolution and RTX HDR are made for video, 16-235 with BT.709: without this blacks are crushed and whites burnt.
+	static void studio(BYTE *d, size_t pitch, const BYTE *p) {
+		static const __m128i z = _mm_setzero_si128(), h = _mm_set1_epi16(128), lo = _mm_set1_epi16(0xff), yk = _mm_set1_epi16(28142), y0 = _mm_set1_epi16(16 * 32 + 16); // 219/255 * 2^15
+		auto q = [](double v) { return _mm_set1_epi16((short)std::lround(v * 32768)); };
+		static const __m128i yu = q(-.11819 * 219 / 255), yv = q(-.21268 * 219 / 255), uu = q(1.01864 * 224 / 255), uv = q(.11461 * 224 / 255), vu = q(.07505 * 224 / 255), vv = q(1.02532 * 224 / 255), c0 = _mm_set1_epi16(128 * 32 + 16);
+		auto mul = [](__m128i a, __m128i k) { return _mm_mulhi_epi16(_mm_slli_epi16(a, 6), k); }; // a * k in 1/32
+		const BYTE *c = p + (size_t)SW * SH; BYTE *e = d + pitch * SH;
+		for (int y = 0; y < SH; y += 2) for (int x = 0; x + 16 <= SW; x += 16) {
+			__m128i w = _mm_loadu_si128((const __m128i *)(c + (size_t)(y / 2) * SW + x)), u = _mm_sub_epi16(_mm_and_si128(w, lo), h), v = _mm_sub_epi16(_mm_srli_epi16(w, 8), h);
+			__m128i un = _mm_srai_epi16(_mm_add_epi16(_mm_add_epi16(mul(u, uu), mul(v, uv)), c0), 5), vn = _mm_srai_epi16(_mm_add_epi16(_mm_add_epi16(mul(u, vu), mul(v, vv)), c0), 5);
+			_mm_storeu_si128((__m128i *)(e + (size_t)(y / 2) * pitch + x), _mm_packus_epi16(_mm_unpacklo_epi16(un, vn), _mm_unpackhi_epi16(un, vn)));
+			__m128i t = _mm_add_epi16(_mm_add_epi16(mul(u, yu), mul(v, yv)), y0), tl = _mm_unpacklo_epi16(t, t), th = _mm_unpackhi_epi16(t, t);
+			for (int k = 0; k < 2; k++) { __m128i l = _mm_loadu_si128((const __m128i *)(p + (size_t)(y + k) * SW + x));
+				__m128i a = _mm_srai_epi16(_mm_add_epi16(mul(_mm_unpacklo_epi8(l, z), yk), tl), 5), b = _mm_srai_epi16(_mm_add_epi16(mul(_mm_unpackhi_epi8(l, z), yk), th), 5);
+				_mm_storeu_si128((__m128i *)(d + (size_t)(y + k) * pitch + x), _mm_packus_epi16(a, b)); }
+		}
+	}
 	static constexpr DXGI_COLOR_SPACE_TYPE SPACE_IN = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 	LONGLONG lastP = 0; double tu = 0, tb = 0, tp = 0; // where the time goes (--stats)
 	bool draw(const BYTE *p) {
 		LONGLONG a = now(); bool two = doubled(p); if (two != (SW != W)) { if (!source(two ? W / 2 : W, two ? H / 2 : H) || !size()) return false; } if (two) p = halve(p);
 		D3D11_MAPPED_SUBRESOURCE m; CK(ctx->Map(up.Get(), 0, D3D11_MAP_WRITE, 0, &m));
-		for (int y = 0; y < SH * 3 / 2; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, p + (size_t)y * SW, SW);
+		studio((BYTE *)m.pData, m.RowPitch, p);
 		ctx->Unmap(up.Get(), 0); ctx->CopyResource(tex.Get(), up.Get()); tu += now() - a; return again();
 	}
 	bool again() { // V-Sync: no tearing, and the newest picture takes the place of one still waiting, so nothing queues; without it a variable refresh screen follows the Vita's own rate
