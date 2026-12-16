@@ -46,6 +46,7 @@ Vita: HENkaku/Enso with taiHEN. Tested on 3.65 Enso.
   format when the plugin has it (800x544 in the camera's list: full sharpness, colour with half the rows, about 10 ms
   less delay); `--plain` asks for the full one. «V-Sync» (on by default) shows whole
   pictures only and lets nothing queue; turn it off for a variable refresh screen.
+  `--monitor=N` (or the `VITA_SCREEN` variable for the whole program) picks the screen.
 - PSP pictures reach the PC as 480x272 doubled by the Vita. The viewer notices and puts them back to 480x272, so super
   resolution enlarges the real picture and not the doubled pixels.
 - `dualsense.py`: reads the DualSense straight from Windows HID (buttons, sticks, touchpad). `python dualsense.py`
