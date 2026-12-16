@@ -66,7 +66,7 @@ class App(tk.Tk):
         self.sopra = tk.BooleanVar(value=False) # the screen window stays in front of the others
         tk.Checkbutton(self, text='Always on top', variable=self.sopra, command=lambda: self.acceso() and self.sch.davanti(self.sopra.get()), bg='#16213a', fg='white', selectcolor='#24416e', activebackground='#16213a',
                        font=('Segoe UI', 11)).grid(row=8, column=0)
-        self.vsync = tk.BooleanVar(value=False) # off = least delay (and right for variable refresh screens); on = no tearing in full screen
+        self.vsync = tk.BooleanVar(value=True) # no tearing; off = for variable refresh screens
         tk.Checkbutton(self, text='V-Sync', variable=self.vsync, command=lambda: self.acceso() and self.sch.sincrono(self.vsync.get()), bg='#16213a', fg='white', selectcolor='#24416e', activebackground='#16213a',
                        font=('Segoe UI', 11)).grid(row=8, column=1)
         self.l = tk.Label(self, text='Ready', bg='#16213a', fg='#b9c7e6', font=('Segoe UI', 10), wraplength=400); self.l.grid(row=9, column=0, columnspan=2, pady=(6, 0))
