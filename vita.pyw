@@ -49,7 +49,7 @@ class App(tk.Tk):
         self.b_sch = b('▶  Show the Vita', self.guarda, 0, 0); self.b_reg = b('●  Record', self.registra, 0, 1)
         b('Photo', self.foto, 1, 0); b('Open the folder', lambda: (os.makedirs(OUT, exist_ok=True), os.startfile(OUT)), 1, 1)
         b('Send files to the Vita', self.manda, 2, 0); b('Get files from the Vita', self.prendi, 2, 1)
-        b('Vita screen off', lambda: self.cmd('screen off'), 3, 0); b('Vita screen on', lambda: self.cmd('screen on'), 3, 1)
+        b('Vita screen off', lambda: self.pannello(False), 3, 0); b('Vita screen on', lambda: self.pannello(True), 3, 1)
         b('Unlock the Vita', self.sblocca, 4, 0); b('Restart the Vita', self.riavvia, 4, 1)
         m = tk.OptionMenu(self, self.misura, *MISURE); m.configure(bg='#16213a', fg='white', relief='flat', highlightthickness=0); m.grid(row=5, column=0)
         self.rtx = tk.BooleanVar(value=True) # RTX Super Resolution + HDR in the viewer (NVIDIA cards)
@@ -122,6 +122,12 @@ class App(tk.Tk):
         self.fai(f)
     def cmd(self, c):
         self.fai(lambda: self.dico(self.linea.cmd(c).strip()))
+    def pannello(self, si): # only the panel goes dark and the game goes on; 'screen off' (an older vitacompanion) also locks the Vita and stops the game
+        def f():
+            if si: self.linea.cmd('panel on'); self.linea.cmd('screen on'); self.dico('Vita screen on')
+            elif 'Unknown' in self.linea.cmd('panel off'): self.linea.cmd('screen off'); self.dico('Screen off, but the game stops: update vitacompanion')
+            else: self.dico('Vita screen off, the game goes on')
+        self.fai(f)
     def sblocca(self): # schermata di blocco: tasto PS, poi si trascina l'angolo in alto a destra verso il centro
         def f():
             c = self.linea.cmd; c('press ps'); time.sleep(.2); c('release ps'); time.sleep(1)

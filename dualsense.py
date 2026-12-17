@@ -64,7 +64,7 @@ def _decodifica(r):
     t = set(HAT.get(b0 & 15, ()))
     for m, n in ((0x10, 'square'), (0x20, 'cross'), (0x40, 'circle'), (0x80, 'triangle')):
         if b0 & m: t.add(n)
-    for m, n in ((1, 'l'), (2, 'r'), (0x10, 'select'), (0x20, 'start')): # L1/R1, Create = Select, Options = Start
+    for m, n in ((1, 'l1'), (2, 'r1'), (4, 'l2'), (8, 'r2'), (0x10, 'select'), (0x20, 'start'), (0x40, 'l3'), (0x80, 'r3')): # L1/R1 = L and R of the console; Create = Select, Options = Start
         if b1 & m: t.add(n)
     if b2 & 1: t.add('ps')
     lv = {}
