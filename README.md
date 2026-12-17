@@ -10,8 +10,8 @@ One program, nothing to install. It speaks Italian on an Italian system and Engl
 | | Picture and sound | Buttons and files | RTX sharpness and HDR | State |
 |---|---|---|---|---|
 | Windows 10/11 | yes | yes | NVIDIA RTX cards | used every day |
-| macOS 11+ | yes | yes | no | see the release notes |
-| Linux | yes | yes | no | see the release notes |
+| macOS 11+ | yes | yes | no | it builds; not tried with a Vita yet |
+| Linux | yes | yes | no | it builds; not tried with a Vita yet |
 
 A picture is drawn the moment it arrives, about a millisecond later, with no queue.
 
