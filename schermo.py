@@ -11,8 +11,8 @@ VISTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vista.exe')
 U = ctypes.windll.user32
 #        tasto Windows -> Vita
 TASTI = {0x25: 'left', 0x26: 'up', 0x27: 'right', 0x28: 'down', 0x58: 'cross', 0x43: 'circle', 0x53: 'square', 0x44: 'triangle',
-         0x51: 'l', 0x45: 'r', 0x0D: 'start', 0x08: 'select', 0x50: 'ps'}
-PAD = {1: 'up', 2: 'down', 4: 'left', 8: 'right', 0x10: 'start', 0x20: 'select', 0x100: 'l', 0x200: 'r',
+         0x51: 'l1', 0x45: 'r1', 0x31: 'l2', 0x33: 'r2', 0x0D: 'start', 0x08: 'select', 0x50: 'ps'}
+PAD = {1: 'up', 2: 'down', 4: 'left', 8: 'right', 0x10: 'start', 0x20: 'select', 0x40: 'l3', 0x80: 'r3', 0x100: 'l1', 0x200: 'r1', # (l1 and r1 are L and R of the console)
        0x1000: 'cross', 0x2000: 'circle', 0x4000: 'square', 0x8000: 'triangle', 0x400: 'ps'}
 class XPAD(ctypes.Structure):
     _fields_ = [('n', ctypes.c_uint32), ('b', ctypes.c_uint16), ('lt', ctypes.c_uint8), ('rt', ctypes.c_uint8),
@@ -126,11 +126,12 @@ class Schermo(threading.Thread):
                 xbox = True
                 for m, t in PAD.items():
                     if p.b & m: ora.add(t)
+                ora |= {t for t, g in (('l2', p.lt), ('r2', p.rt)) if g > 60}
                 for nome, x, y in (('left-stick', p.lx, p.ly), ('right-stick', p.rx, p.ry)):
                     if abs(x) > 6000 or abs(y) > 6000: lv[nome] = ((x + 32768) >> 8 & 0xF8, (32767 - y) >> 8 & 0xF8)
             d = _DS.stato() if _DS else None # DualSense (Windows driver, no Steam needed): added to the rest
             if d and self.due and xbox: # two players: the DualSense is the second (controller port 1), buttons only; its left stick = d-pad
-                ora |= {'p2-' + t for t in d[0] if t != 'ps'} | ({'ps'} & d[0]) # PS button = Vita home, for either player
+                ora |= {'p2-' + {'l1': 'l', 'r1': 'r'}.get(t, t) for t in d[0] if t not in ('ps', 'l2', 'r2', 'l3', 'r3')} | ({'ps'} & d[0]) # PS button = Vita home, for either player
                 x, y = d[1].get('left-stick', (128, 128))
                 ora |= {'p2-' + t for t, su in (('left', x < 64), ('right', x > 192), ('up', y < 64), ('down', y > 192)) if su}
             elif d:

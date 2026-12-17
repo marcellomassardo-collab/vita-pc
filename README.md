@@ -63,6 +63,7 @@ Photos and videos go into the `captures` folder beside the program.
 | D-pad | arrows | d-pad | d-pad |
 | Cross / Circle / Square / Triangle | X / C / S / D | A / B / X / Y | the same |
 | L / R | Q / E | LB / RB | L1 / R1 |
+| L2 / R2 (games that know a pad) | 1 / 3 | LT / RT | L2 / R2 |
 | Start / Select | Enter / Backspace | Start / Back | Options / Create |
 | PS | P | (Windows doesn't pass it) | PS |
 | Sticks | | both sticks | both sticks |
