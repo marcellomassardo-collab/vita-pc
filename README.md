@@ -5,8 +5,14 @@ resolution: live picture and sound, buttons from the keyboard, a gamepad or the 
 players, photos, recordings, files in both directions. On Windows with an NVIDIA RTX card the picture is enlarged with
 RTX Video Super Resolution and shown in HDR.
 
-**[Download Vita.exe](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita.exe)** (Windows), or a package with the Vita plugins from the
-[latest release](https://github.com/marcellomassardo-collab/vita-pc/releases/latest).
+**Download:** [Windows](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita.exe) · [Linux](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita-linux-x86_64.AppImage) · [Mac](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita-macos.dmg)
+
+The packages in the [latest release](https://github.com/marcellomassardo-collab/vita-pc/releases/latest) also have the Vita plugins.
+
+- **Windows**: open `Vita.exe`. If Windows warns about an unknown program: More info, Run anyway.
+- **Linux** (x86-64): make the AppImage executable (`chmod +x`) and open it. Your user must be in the groups `dialout` and `video`.
+- **Mac** (Intel and Apple silicon): open the dmg and drag Vita to Applications. Apple has not signed it: if the Mac refuses to
+  open it, allow it in System Settings, Privacy & Security, Open Anyway.
 
 One program, nothing to install. It speaks Italian on an Italian system and English everywhere else.
 
