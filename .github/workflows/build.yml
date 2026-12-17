@@ -1,0 +1,37 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: windows, os: windows-latest, options: "-A x64"}
+          - {name: linux, os: ubuntu-22.04, options: ""}
+          - {name: macos, os: macos-latest, options: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"'}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev wayland-protocols libusb-1.0-0-dev
+      - run: cmake -S . -B build ${{ matrix.options }} -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 4
+      - name: Package
+        shell: bash
+        run: |
+          mkdir vita-pc && cp LICENSE README.md vita-pc/ && cp -r "vita plugins" vita-pc/ 2>/dev/null || true
+          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/Vita.exe vita-pc/
+          elif [ "$RUNNER_OS" = macOS ]; then codesign --force --deep -s - build/Vita.app; cp -R build/Vita.app vita-pc/
+          else strip build/Vita; cp build/Vita vita-pc/; cp res/vita.png vita-pc/; fi
+          tar czf vita-${{ matrix.name }}.tar.gz vita-pc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vita-${{ matrix.name }}
+          path: vita-${{ matrix.name }}.tar.gz
