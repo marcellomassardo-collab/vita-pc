@@ -20,7 +20,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev wayland-protocols libusb-1.0-0-dev
+          sudo apt-get install -y imagemagick build-essential cmake pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev wayland-protocols libusb-1.0-0-dev
       - run: cmake -S . -B build ${{ matrix.options }} -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 4
       - name: Package
@@ -31,7 +31,25 @@ jobs:
           elif [ "$RUNNER_OS" = macOS ]; then codesign --force --deep -s - build/Vita.app; cp -R build/Vita.app vita-pc/
           else strip build/Vita; cp build/Vita vita-pc/; cp res/vita.png vita-pc/; fi
           tar czf vita-${{ matrix.name }}.tar.gz vita-pc
+      - name: One file to open
+        shell: bash
+        run: |
+          mkdir one
+          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/Vita.exe one/
+          elif [ "$RUNNER_OS" = macOS ]; then
+            mkdir dmg && cp -R build/Vita.app dmg/ && ln -s /Applications dmg/Applications
+            for i in 1 2 3 4 5; do hdiutil create -volname Vita -srcfolder dmg -ov -format UDZO one/Vita-macos.dmg && break; sleep 5; done
+          else
+            mkdir -p Vita.AppDir/usr/bin && cp build/Vita Vita.AppDir/usr/bin/ && ln -s usr/bin/Vita Vita.AppDir/AppRun
+            cp res/vita.desktop Vita.AppDir/ && convert res/vita.png -resize 256x256 Vita.AppDir/vita.png
+            curl -sSfLo tool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x tool
+            ARCH=x86_64 ./tool --appimage-extract-and-run Vita.AppDir one/Vita-linux-x86_64.AppImage
+            SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy timeout 5 one/Vita-linux-x86_64.AppImage --appimage-extract-and-run || test $? = 124
+          fi
+          ls -la one
       - uses: actions/upload-artifact@v4
         with:
           name: vita-${{ matrix.name }}
-          path: vita-${{ matrix.name }}.tar.gz
+          path: |
+            vita-${{ matrix.name }}.tar.gz
+            one/*
