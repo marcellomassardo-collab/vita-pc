@@ -5,6 +5,9 @@ resolution: live picture and sound, buttons from the keyboard, a gamepad or the 
 players, photos, recordings, files in both directions. On Windows with an NVIDIA RTX card the picture is enlarged with
 RTX Video Super Resolution and shown in HDR.
 
+**[Download Vita.exe](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita.exe)** (Windows), or a package with the Vita plugins from the
+[latest release](https://github.com/marcellomassardo-collab/vita-pc/releases/latest).
+
 One program, nothing to install. It speaks Italian on an Italian system and English everywhere else.
 
 | | Picture and sound | Buttons and files | RTX sharpness and HDR | State |
