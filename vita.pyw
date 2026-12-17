@@ -79,6 +79,10 @@ class App(tk.Tk):
     def giro(self):
         while not self.q.empty(): self.q.get()()
         on = self.acceso(); reg = on and self.sch.rec
+        if self.era_acceso and not on: self.da_riaccendere = True
+        if on or not self.buio: self.da_riaccendere = False
+        elif self.da_riaccendere and not self.occupato: self.fai(self.riaccendi)
+        self.era_acceso = on
         if (on or self.occupato) and self.pad: self.pad.vivo = False; self.pad = None # the screen window has its own (with keyboard and mouse); files need the port
         elif not on and not (self.pad and self.pad.acceso()) and not self.occupato and not (self.sch and getattr(self.sch, 'tc', None) and self.sch.tc.is_alive()):
             from schermo import Pad; self.pad = Pad(self.linea, self.dico); self.pad.due = self.due.get()
@@ -124,10 +128,16 @@ class App(tk.Tk):
         self.fai(lambda: self.dico(self.linea.cmd(c).strip()))
     def pannello(self, si): # only the panel goes dark and the game goes on; 'screen off' (an older vitacompanion) also locks the Vita and stops the game
         def f():
-            if si: self.linea.cmd('panel on'); self.linea.cmd('screen on'); self.dico('Vita screen on')
+            if si: self.linea.cmd('panel on'); self.linea.cmd('screen on'); self.buio = False; self.dico('Vita screen on')
             elif 'Unknown' in self.linea.cmd('panel off'): self.linea.cmd('screen off'); self.dico('Screen off, but the game stops: update vitacompanion')
-            else: self.dico('Vita screen off, the game goes on')
+            else: self.buio = True; self.dico('Vita screen off, the game goes on')
         self.fai(f)
+    buio = era_acceso = da_riaccendere = False # the panel was turned off from here; the screen window was open
+    def riaccendi(self): # the Vita's own screen back on, when it is no longer shown here
+        if not self.buio: return
+        for _ in range(5): # (the port may still be busy for a moment)
+            try: self.linea.cmd('panel on'); self.buio = False; return
+            except Exception: time.sleep(.4)
     def sblocca(self): # schermata di blocco: tasto PS, poi si trascina l'angolo in alto a destra verso il centro
         def f():
             c = self.linea.cmd; c('press ps'); time.sleep(.2); c('release ps'); time.sleep(1)
@@ -150,7 +160,7 @@ class App(tk.Tk):
     def ferma(self):
         if self.acceso(): self.sch.vivo = False; self.sch.join(6)
         if self.pad: self.pad.vivo = False; self.pad.t.join(2) # (lets go of any button still held)
-    def chiudi(self): self.ferma(); self.destroy()
+    def chiudi(self): self.ferma(); self.riaccendi(); self.linea.chiudi(); self.destroy()
 
 def crea(v, d):
     parti = d.rstrip('/').split('/')
