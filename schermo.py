@@ -43,6 +43,21 @@ class Linea:
                 except Exception:
                     self._chiudi()
                     if giro: raise
+    def tocca(self, remota): # a tiny file whose time changes: the emulators see the viewer is open (picture 1:1 for super resolution)
+        with self.l:
+            for giro in (0, 1):
+                try:
+                    if not self.v: self.v = vcusb.Vita()
+                    self.t = time.monotonic()
+                    if not getattr(self, 'cartella', False):
+                        try: self.v.request(vcusb.MKDIR, remota.rsplit('/', 1)[0])
+                        except vcusb.UsbError: pass
+                        self.cartella = True
+                    t = os.path.join(os.environ.get('TEMP', '.'), 'vita_vsr.txt'); open(t, 'w').write('%f\n' % time.time()); self.v.put(t, remota)
+                    self._chiudi(); return # (the port free again at once: every 2 s it would never rest, and other tools found it busy)
+                except Exception:
+                    self._chiudi()
+                    if giro: raise
     def _chiudi(self):
         if self.v:
             try: self.v.close()
@@ -230,13 +245,18 @@ class Schermo(threading.Thread):
             except Exception: pass
             for _ in range(3): cv2.waitKey(1)
 
+    def _prova(self, f):
+        try: f()
+        except Exception: pass
     def _run_visore(self):
         p = None
         try:
             self.pronto.wait(5); p = self.f
             self.tc = threading.Thread(target=self._comandi, daemon=True); self.tc.start()
-            u = 0; f2 = f3 = False; t0 = time.monotonic(); h = 0
+            u = 0; f2 = f3 = False; t0 = time.monotonic(); h = 0; tv = 0
             while self.vivo and p.poll() is None:
+                if self.linea and time.monotonic() - tv > 2: # (in the background: the port can be busy for a moment)
+                    tv = time.monotonic(); threading.Thread(target=lambda: self._prova(lambda: self.linea.tocca('ux0:data/vita_pc/vsr')), daemon=True).start()
                 with self.nuova:
                     if self.n == u: self.nuova.wait(.008)
                     u = self.n
