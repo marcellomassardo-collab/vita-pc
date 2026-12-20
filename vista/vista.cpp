@@ -114,6 +114,17 @@ static void reader() {
 // PSP pictures come at 480x272 doubled by the Vita: super resolution would sharpen the doubled pixels (and the dots of 16-bit colour).
 // Seen from the edges: in a doubled picture there are none inside a pair of columns or rows, only between pairs. Then each 2x2 becomes one pixel again.
 static int SW, SH; static std::vector<BYTE> half;
+// The emulators (Saturn, PS1, Flycast) send their picture 1:1 while this window is open, and say in row 0 where it is and its shape:
+// 80 cells of 4 pixels (white = 1): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits (0:0 = the picture's own), the sum of the bytes.
+// Only that rectangle goes to super resolution, drawn with its shape: no squares from a stretched picture to sharpen.
+static RECT crop = {}; static int cropAn = 0, cropAd = 0;
+static bool mark(const BYTE *p, RECT &r, int &an, int &ad) {
+	BYTE b[10] = {}; for (int i = 0; i < 80; i++) if (p[4 * i + 2] > 128) b[i / 8] |= 0x80 >> (i % 8);
+	if (b[0] != 0xA5 || b[1] != 0x5A) return false; BYTE sum = 0; for (int i = 0; i < 9; i++) sum += b[i]; if (sum != b[9]) return false;
+	unsigned long long q = 0; for (int i = 0; i < 7; i++) q = q << 8 | b[2 + i]; q <<= 8;
+	int x = (int)(q >> 53 & 2047), y = (int)(q >> 42 & 2047), w = (int)(q >> 31 & 2047), h = (int)(q >> 20 & 2047); an = (int)(q >> 14 & 63); ad = (int)(q >> 8 & 63);
+	if (w < 16 || h < 16 || x + w > W || y + h > H) return false; r = {x, y, x + w, y + h}; return true;
+}
 static bool doubled(const BYTE *p) {
 	static bool is = false; static int votes = 0; int in = 0, out = 0; const int T = 24;
 	for (int y = 0; y + 2 < H; y += 4) { const BYTE *a = p + (size_t)y * W, *b = a + W, *c = b + W; for (int x = 0; x + 2 < W; x += 2) { in += (abs(a[x] - a[x + 1]) > T) + (abs(a[x] - b[x]) > T); out += (abs(a[x + 1] - a[x + 2]) > T) + (abs(b[x] - c[x]) > T); } }
@@ -162,13 +173,15 @@ struct Video {
 		vctx->VideoProcessorSetStreamFrameFormat(vp.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE); vctx->VideoProcessorSetStreamAutoProcessingMode(vp.Get(), 0, FALSE);
 		vctx->VideoProcessorSetStreamColorSpace1(vp.Get(), 0, SPACE_IN); vctx->VideoProcessorSetOutputColorSpace1(vp.Get(), hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
 		D3D11_VIDEO_COLOR black = {}; black.RGBA.A = 1; vctx->VideoProcessorSetOutputBackgroundColor(vp.Get(), FALSE, &black);
-		double s = std::min(cw / (double)SW, ch / (double)SH); LONG w = std::lround(SW * s), h = std::lround(SH * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
-		RECT src = {0, 0, SW, SH}, dst = {x, y, x + w, y + h}, all = {0, 0, (LONG)cw, (LONG)ch};
+		const bool cut = crop.right > 0; RECT src = cut ? crop : RECT{0, 0, SW, SH}; const double pw = src.right - src.left, ph = src.bottom - src.top;
+		const double vw = cut && cropAn ? ph * cropAn / cropAd : pw; // (the shape it is meant to be seen with)
+		double s = std::min(cw / vw, ch / ph); LONG w = std::lround(vw * s), h = std::lround(ph * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
+		RECT dst = {x, y, x + w, y + h}, all = {0, 0, (LONG)cw, (LONG)ch};
 		vctx->VideoProcessorSetStreamSourceRect(vp.Get(), 0, TRUE, &src); vctx->VideoProcessorSetStreamDestRect(vp.Get(), 0, TRUE, &dst); vctx->VideoProcessorSetOutputTargetRect(vp.Get(), TRUE, &all);
 		static const GUID PPE = {0xd43ce1b3, 0x1f4b, 0x48ac, {0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7}}, THDR = {0xfdd62bb4, 0x620b, 0x4fd7, {0x9a, 0xb3, 0x1e, 0x59, 0xd0, 0xd5, 0x44, 0xb3}};
 		struct { UINT v, m, on; } a = {1, 2, rsr && s > 1.0}; HRESULT h1 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &PPE, sizeof a, &a), h2 = S_FALSE; UINT can = 0;
 		if (hdr) { vctx->VideoProcessorGetStreamExtension(vp.Get(), 0, &THDR, sizeof can, &can); struct { UINT v, m, on : 1, res : 31; } b = {4, 3, 1, 0}; h2 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &THDR, sizeof b, &b); }
-		fprintf(stderr, "window %ux%u, picture %dx%d, super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, SW, SH, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
+		fprintf(stderr, "window %ux%u, picture %dx%d (%s %ldx%ld), super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, SW, SH, cut ? "cut" : "whole", src.right - src.left, src.bottom - src.top, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
 	}
 	// The Vita sends full range with the BT.601 matrix (as JPEG does); super resolution and RTX HDR are made for video, 16-235 with BT.709: without this blacks are crushed and whites burnt.
 	static void studio(BYTE *d, size_t pitch, const BYTE *p) {
@@ -190,7 +203,9 @@ struct Video {
 	static constexpr DXGI_COLOR_SPACE_TYPE SPACE_IN = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
 	LONGLONG lastP = 0; double tu = 0, tb = 0, tp = 0; // where the time goes (--stats)
 	bool draw(const BYTE *p) {
-		LONGLONG a = now(); bool two = doubled(p); if (two != (SW != W)) { if (!source(two ? W / 2 : W, two ? H / 2 : H) || !size()) return false; } if (two) p = halve(p);
+		LONGLONG a = now(); RECT r; int an = 0, ad = 0; const bool mk = mark(p, r, an, ad);
+		if (mk != (crop.right > 0) || (mk && (memcmp(&r, &crop, sizeof r) || an != cropAn || ad != cropAd))) { crop = mk ? r : RECT{}; cropAn = an; cropAd = ad; if (SW != W && !source(W, H)) return false; if (!size()) return false; }
+		bool two = !mk && doubled(p); if (two != (SW != W)) { if (!source(two ? W / 2 : W, two ? H / 2 : H) || !size()) return false; } if (two) p = halve(p);
 		D3D11_MAPPED_SUBRESOURCE m; CK(ctx->Map(up.Get(), 0, D3D11_MAP_WRITE, 0, &m));
 		studio((BYTE *)m.pData, m.RowPitch, p);
 		ctx->Unmap(up.Get(), 0); ctx->CopyResource(tex.Get(), up.Get()); tu += now() - a; return again();
