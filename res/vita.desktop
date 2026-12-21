@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Vita
+Name=Vita Screen
 Comment=Play your PS Vita on the computer's screen
 Comment[it]=Gioca con la PS Vita sullo schermo del computer
-Exec=Vita
+Exec=VitaScreen
 Icon=vita
 Categories=Game;
 Terminal=false

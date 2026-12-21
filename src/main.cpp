@@ -425,12 +425,12 @@ int main(int argc, char **argv)
 	SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1"); // the DualSense's touchpad over Bluetooth too
 	SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
 	SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
-	SDL_SetAppMetadata("Vita", "2.0", "io.github.marcellomassardo-collab.vita-pc");
+	SDL_SetAppMetadata("Vita Screen", "2.0", "io.github.marcellomassardo-collab.vita-pc");
 	SDL_InitFlags what = SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO;
 #ifdef VITA_SDL_CAMERA
 	what |= SDL_INIT_CAMERA;
 #endif
-	if (!SDL_Init(SDL_INIT_VIDEO)) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vita", SDL_GetError(), nullptr); return 1; }
+	if (!SDL_Init(SDL_INIT_VIDEO)) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vita Screen", SDL_GetError(), nullptr); return 1; }
 	SDL_InitSubSystem(what); // (it runs without sound or pads too)
 
 	ViewOptions opt;
@@ -451,9 +451,9 @@ int main(int argc, char **argv)
 
 	float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
 	if (scale <= 0) scale = 1;
-	SDL_Window *w = SDL_CreateWindow("Vita", (int)(440 * scale), (int)(540 * scale), SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+	SDL_Window *w = SDL_CreateWindow("Vita Screen", (int)(440 * scale), (int)(540 * scale), SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
 	SDL_Renderer *r = w ? SDL_CreateRenderer(w, nullptr) : nullptr;
-	if (!r) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vita", SDL_GetError(), nullptr); return 1; }
+	if (!r) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vita Screen", SDL_GetError(), nullptr); return 1; }
 	SDL_SetRenderVSync(r, 0); // (it is drawn only when something happens, and must not hold the Vita's screen)
 	ImGui::CreateContext();
 	ImGui::GetIO().IniFilename = nullptr;
@@ -470,7 +470,7 @@ int main(int argc, char **argv)
 			std::string error;
 			app.job([&] { try { app.send(files, "ux0:data/from_pc"); } catch (std::exception &e) { error = e.what(); } });
 			while (app.busy) { SDL_PumpEvents(); SDL_Delay(20); }
-			SDL_ShowSimpleMessageBox(error.empty() ? SDL_MESSAGEBOX_INFORMATION : SDL_MESSAGEBOX_ERROR, "Vita", (error.empty() ? app.text() : error).c_str(), nullptr);
+			SDL_ShowSimpleMessageBox(error.empty() ? SDL_MESSAGEBOX_INFORMATION : SDL_MESSAGEBOX_ERROR, "Vita Screen", (error.empty() ? app.text() : error).c_str(), nullptr);
 			code = !error.empty();
 		} else {
 			SDL_ShowWindow(w);

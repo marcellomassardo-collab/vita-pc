@@ -298,7 +298,7 @@ struct WinViewer : Viewer {
 		RECT r = {0, 0, 1280, 1280 * f.H / f.W};
 		AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 		int w = r.right - r.left, h = r.bottom - r.top;
-		if (!CreateWindowExW(o.top ? WS_EX_TOPMOST : 0, c.lpszClassName, L"PS Vita", WS_OVERLAPPEDWINDOW, (m.left + m.right - w) / 2, (m.top + m.bottom - h) / 2, w, h, nullptr, nullptr, me, this)) return false;
+		if (!CreateWindowExW(o.top ? WS_EX_TOPMOST : 0, c.lpszClassName, L"Vita Screen", WS_OVERLAPPEDWINDOW, (m.left + m.right - w) / 2, (m.top + m.bottom - h) / 2, w, h, nullptr, nullptr, me, this)) return false;
 		Video v;
 		v.win = win; v.W = f.W; v.H = f.H; v.rtx = o.rtx; v.vsync = o.vsync;
 		bool good = v.device();
