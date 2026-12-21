@@ -187,7 +187,7 @@ class Schermo(threading.Thread):
     sopra = False; vsync = rtx = True # always on top; V-Sync; RTX Super Resolution and HDR
     def _visore(self):
         return subprocess.Popen([VISTA, str(self.W), str(self.H), TITOLO, '--capture=' + self.video] + os.environ.get('VISTA_OPZ', '').split() + ['--top'] * self.sopra + ['--vsync'] * self.vsync + ['--monitor=' + os.environ.get('VITA_SCREEN', '0')] + ([] if self.rtx and scheda_rtx() else ['--norsr', '--nohdr']),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN, bufsize=0)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vista.log'), 'w'), creationflags=NOWIN, bufsize=0) # (what vista says: window, picture, super resolution on or off)
     def davanti(self, si): # always on top, on or off while the window is open
         self.sopra = bool(si); h = U.FindWindowW(None, TITOLO)
         if h: U.SetWindowPos(ctypes.c_void_p(h), ctypes.c_void_p(-1 if si else -2), 0, 0, 0, 0, 0x13)
