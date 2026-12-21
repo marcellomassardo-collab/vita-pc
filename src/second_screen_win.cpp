@@ -5,6 +5,7 @@
 #define UNICODE
 #define NOMINMAX
 #include "usb.h"
+#include "vdd_win.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -184,6 +185,18 @@ static void mouse(const RECT &mr, int mx, int my, DWORD flags, int wheel = 0)
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, nullptr, _IONBF, 0); // (the lines show up at once, also in a log)
+	// one at a time, and a switch: started again (or with --stop) it stops the one running, which gives the virtual
+	// monitor back; the Vita's START+SELECT stops it too
+	HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, L"VitaSecondScreenStop");
+	const bool other = GetLastError() == ERROR_ALREADY_EXISTS;
+	bool stop_it = false, look_only = false;
+	for (int i = 1; i < argc; i++) {
+		const std::string a = argv[i];
+		stop_it |= a == "--stop";
+		look_only |= a == "--list" || a == "--paths" || a == "--leave" || a == "--join";
+	}
+	if (stop_it || (other && !look_only)) { SetEvent(stop); return 0; }
+	if (!other) ResetEvent(stop);
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 	int want = -1, quality = 80, fps = 60, strips = 3;
@@ -195,6 +208,27 @@ int main(int argc, char **argv)
 		else if (a.rfind("--fps=", 0) == 0) fps = std::clamp(atoi(a.c_str() + 6), 1, 60);
 		else if (a.rfind("--strips=", 0) == 0) strips = std::clamp(atoi(a.c_str() + 9), 1, 4);
 		else if (a == "--list") list = true;
+		else if (a == "--paths") { // the display paths with their targets (to see what the virtual monitor is called)
+			std::vector<DISPLAYCONFIG_PATH_INFO> ps; std::vector<DISPLAYCONFIG_MODE_INFO> ms;
+			if (vdd::query(QDC_ALL_PATHS, ps, ms))
+				for (auto &p : ps) {
+					DISPLAYCONFIG_TARGET_DEVICE_NAME t = {}; t.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME; t.header.size = sizeof t;
+					t.header.adapterId = p.targetInfo.adapterId; t.header.id = p.targetInfo.id;
+					if (DisplayConfigGetDeviceInfo(&t.header) == ERROR_SUCCESS && p.targetInfo.targetAvailable)
+						wprintf(L"%ls %ls  %ls\n", (p.flags & DISPLAYCONFIG_PATH_ACTIVE) ? L"on " : L"off", t.monitorFriendlyDeviceName, t.monitorDevicePath);
+				}
+			wprintf(L"virtual monitor: %d\n", vdd::state());
+			return 0;
+		}
+		else if (a == "--leave") return vdd::leave() ? 0 : 1;
+		else if (a == "--join") return vdd::join() ? 0 : 1;
+	}
+	// the virtual monitor (when installed) joins the desktop while the Vita shows it, and leaves it at the end
+	struct Joined { bool on = false; ~Joined() { if (on) vdd::leave(); } } joined;
+	if (want < 0 && !list && vdd::state() == 0 && vdd::join()) {
+		joined.on = true;
+		for (int i = 0; i < 30 && vdd::state() != 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		std::this_thread::sleep_for(std::chrono::milliseconds(500)); // (the desktop copy of a new screen takes a moment)
 	}
 	auto mons = monitors();
 	for (size_t i = 0; i < mons.size(); i++) {
@@ -241,8 +275,11 @@ int main(int argc, char **argv)
 	};
 	look(1);
 	if (!alive) {
-		try { Vita v; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
-		catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); return 1; }
+		// (a viewer may have darkened the Vita's panel: here it is the screen)
+		// (the app may take the line before vitacompanion answers the launch: then it is looked for all the same)
+		bool sent = false;
+		try { Vita v; v.command("panel on"); sent = true; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
+		catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); if (!sent) return 1; }
 		std::this_thread::sleep_for(std::chrono::seconds(2));
 		look(20);
 	}
@@ -300,6 +337,7 @@ int main(int argc, char **argv)
 	bool fresh = true;
 	unsigned sent = 0, bytes = 0; auto tick = std::chrono::steady_clock::now();
 	while (run) {
+		if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) { printf("stopped\n"); break; }
 		if (!dup && FAILED(M.out->DuplicateOutput(dev, &dup))) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
 		DXGI_OUTDUPL_FRAME_INFO fi; Com<IDXGIResource> res;
 		HRESULT hr = dup->AcquireNextFrame(1000 / fps, &fi, &res);
