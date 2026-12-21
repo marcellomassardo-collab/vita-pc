@@ -1,15 +1,15 @@
-# Vita on the PC
+# Vita Screen
 
-Play your PS Vita on the computer's screen over the USB cable, at 60 frames per second and the console's full
+Vita Screen: play your PS Vita on the computer's screen over the USB cable, at 60 frames per second and the console's full
 resolution: live picture and sound, buttons from the keyboard, a gamepad or the mouse (as the touch screen), two
 players, photos, recordings, files in both directions. On Windows with an NVIDIA RTX card the picture is enlarged with
 RTX Video Super Resolution and shown in HDR.
 
-**Download:** [Windows](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita.exe) · [Linux](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita-linux-x86_64.AppImage) · [Mac](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/Vita-macos.dmg)
+**Download:** [Windows](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/VitaScreen.exe) · [Linux](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/VitaScreen-linux-x86_64.AppImage) · [Mac](https://github.com/marcellomassardo-collab/vita-pc/releases/latest/download/VitaScreen-macos.dmg)
 
 The packages in the [latest release](https://github.com/marcellomassardo-collab/vita-pc/releases/latest) also have the Vita plugins.
 
-- **Windows**: open `Vita.exe`. If Windows warns about an unknown program: More info, Run anyway.
+- **Windows**: open `VitaScreen.exe`. If Windows warns about an unknown program: More info, Run anyway.
 - **Linux** (x86-64): make the AppImage executable (`chmod +x`) and open it. Your user must be in the groups `dialout` and `video`.
 - **Mac** (Intel and Apple silicon): open the dmg and drag Vita to Applications. Apple has not signed it: if the Mac refuses to
   open it, allow it in System Settings, Privacy & Security, Open Anyway.
@@ -37,8 +37,8 @@ The Vita needs HENkaku/Enso with taiHEN (tested on 3.65 Enso). Both plugins are 
 
 ## On the computer
 
-- **Windows**: unpack and open `Vita.exe`. No drivers.
-- **macOS**: open `Vita.app`; the system asks for the camera and the microphone, which are the Vita. The program is not
+- **Windows**: unpack and open `VitaScreen.exe`. No drivers.
+- **macOS**: open `VitaScreen.app`; the system asks for the camera and the microphone, which are the Vita. The program is not
   signed by Apple: the first time, right-click it and choose Open.
 - **Linux**: run `./Vita`. Your user must be in the groups `dialout` (or `uucp`) and `video`.
 - **ffmpeg** is needed only to record videos.

@@ -28,7 +28,7 @@ struct SdlViewer : Viewer {
 	{
 		if (!frame_event) frame_event = SDL_RegisterEvents(1);
 		SDL_WindowFlags g = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (o.top ? SDL_WINDOW_ALWAYS_ON_TOP : 0);
-		w = SDL_CreateWindow("PS Vita", 1280, 1280 * f.H / f.W, g);
+		w = SDL_CreateWindow("Vita Screen", 1280, 1280 * f.H / f.W, g);
 		if (!w || !(r = SDL_CreateRenderer(w, nullptr))) { SDL_Log("viewer: %s", SDL_GetError()); return false; }
 		SDL_Log("viewer: %s", SDL_GetRendererName(r));
 		SDL_SetRenderVSync(r, o.vsync ? 1 : 0);

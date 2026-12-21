@@ -27,24 +27,24 @@ jobs:
         shell: bash
         run: |
           mkdir vita-pc && cp LICENSE README.md vita-pc/ && cp -r "vita plugins" vita-pc/ 2>/dev/null || true
-          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/Vita.exe vita-pc/
-          elif [ "$RUNNER_OS" = macOS ]; then codesign --force --deep -s - build/Vita.app; cp -R build/Vita.app vita-pc/
-          else strip build/Vita; cp build/Vita vita-pc/; cp res/vita.png vita-pc/; fi
+          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/VitaScreen.exe vita-pc/
+          elif [ "$RUNNER_OS" = macOS ]; then codesign --force --deep -s - build/VitaScreen.app; cp -R build/VitaScreen.app vita-pc/
+          else strip build/VitaScreen; cp build/VitaScreen vita-pc/; cp res/vita.png vita-pc/; fi
           tar czf vita-${{ matrix.name }}.tar.gz vita-pc
       - name: One file to open
         shell: bash
         run: |
           mkdir one
-          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/Vita.exe one/
+          if [ "$RUNNER_OS" = Windows ]; then cp build/Release/VitaScreen.exe one/
           elif [ "$RUNNER_OS" = macOS ]; then
-            mkdir dmg && cp -R build/Vita.app dmg/ && ln -s /Applications dmg/Applications
-            for i in 1 2 3 4 5; do hdiutil create -volname Vita -srcfolder dmg -ov -format UDZO one/Vita-macos.dmg && break; sleep 5; done
+            mkdir dmg && cp -R build/VitaScreen.app dmg/ && ln -s /Applications dmg/Applications
+            for i in 1 2 3 4 5; do hdiutil create -volname "Vita Screen" -srcfolder dmg -ov -format UDZO one/VitaScreen-macos.dmg && break; sleep 5; done
           else
-            mkdir -p Vita.AppDir/usr/bin && cp build/Vita Vita.AppDir/usr/bin/ && ln -s usr/bin/Vita Vita.AppDir/AppRun
+            mkdir -p Vita.AppDir/usr/bin && cp build/VitaScreen Vita.AppDir/usr/bin/ && ln -s usr/bin/VitaScreen Vita.AppDir/AppRun
             cp res/vita.desktop Vita.AppDir/ && convert res/vita.png -resize 256x256 Vita.AppDir/vita.png
             curl -sSfLo tool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x tool
-            ARCH=x86_64 ./tool --appimage-extract-and-run Vita.AppDir one/Vita-linux-x86_64.AppImage
-            SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy timeout 5 one/Vita-linux-x86_64.AppImage --appimage-extract-and-run || test $? = 124
+            ARCH=x86_64 ./tool --appimage-extract-and-run Vita.AppDir one/VitaScreen-linux-x86_64.AppImage
+            SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy timeout 5 one/VitaScreen-linux-x86_64.AppImage --appimage-extract-and-run || test $? = 124
           fi
           ls -la one
       - uses: actions/upload-artifact@v4
