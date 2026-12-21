@@ -1,0 +1,321 @@
+// Second Screen: a monitor of this PC shown on the Vita, over the USB cable (vitacompanion), and the Vita's touch screen
+// as the mouse there. Starts the Vita app VSCR00001, which borrows the line from vitacompanion while it runs.
+//   SecondScreen.exe [--monitor=N] [--quality=1..100] [--fps=N] [--list]
+// Monitor: by default one with "960" or the smallest; the Vita shows 960x544 (a monitor of that size is shown 1:1).
+#define UNICODE
+#define NOMINMAX
+#include "usb.h"
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wincodec.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
+
+static const uint32_t MAGIC_FRAME = 0x31435356u, MAGIC_INPUT = 0x31545356u;
+static const int VW = 960, VH = 544;
+#pragma pack(push, 1)
+struct FrameHead { uint32_t magic, size; uint16_t w, h; uint32_t seq; };
+struct InputMsg { uint32_t magic, buttons; uint16_t x, y; uint8_t down, frames_ok; uint16_t seq; };
+#pragma pack(pop)
+static_assert(sizeof(FrameHead) == 16 && sizeof(InputMsg) == 16, "sizes");
+
+// the Vita's buttons (SceCtrlButtons)
+enum { B_UP = 0x10, B_DOWN = 0x40, B_LT = 0x100, B_RT = 0x200, B_CROSS = 0x4000 };
+
+template <class T> struct Com { T *p = nullptr; ~Com() { if (p) p->Release(); } T **operator&() { return &p; } T *operator->() { return p; } operator T *() { return p; } };
+
+// ---- the serial line, overlapped: the reader thread and the picture writes at the same time
+struct SerialLine {
+	HANDLE h = INVALID_HANDLE_VALUE;
+	bool open(const std::string &name)
+	{
+		h = CreateFileA(("\\\\.\\" + name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+		if (h == INVALID_HANDLE_VALUE) return false;
+		SetupComm(h, 1 << 20, 1 << 20);
+		COMMTIMEOUTS t = {MAXDWORD, MAXDWORD, 500, 0, 5000};
+		SetCommTimeouts(h, &t);
+		PurgeComm(h, 0xf);
+		return true;
+	}
+	void close() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); h = INVALID_HANDLE_VALUE; }
+	size_t read(void *p, size_t n)
+	{
+		OVERLAPPED o = {}; o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		DWORD g = 0;
+		if (!ReadFile(h, p, (DWORD)n, &g, &o) && GetLastError() == ERROR_IO_PENDING) GetOverlappedResult(h, &o, &g, TRUE);
+		CloseHandle(o.hEvent);
+		return g;
+	}
+	bool write(const void *p, size_t n)
+	{
+		OVERLAPPED o = {}; o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		DWORD g = 0;
+		BOOL ok = WriteFile(h, p, (DWORD)n, &g, &o);
+		if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(h, &o, &g, TRUE);
+		CloseHandle(o.hEvent);
+		return ok && g == n;
+	}
+};
+
+// ---- monitors
+struct Mon { Com<IDXGIOutput1> out; Com<IDXGIAdapter1> ad; RECT r; std::wstring name; };
+static std::vector<Mon *> monitors()
+{
+	std::vector<Mon *> v;
+	Com<IDXGIFactory1> f;
+	if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f))) return v;
+	for (UINT a = 0;; a++) {
+		Com<IDXGIAdapter1> ad;
+		if (f->EnumAdapters1(a, &ad) == DXGI_ERROR_NOT_FOUND) break;
+		for (UINT o = 0;; o++) {
+			Com<IDXGIOutput> out;
+			if (ad->EnumOutputs(o, &out) == DXGI_ERROR_NOT_FOUND) break;
+			DXGI_OUTPUT_DESC d; out->GetDesc(&d);
+			Mon *m = new Mon;
+			out->QueryInterface(__uuidof(IDXGIOutput1), (void **)&m->out);
+			m->ad.p = ad.p; ad.p->AddRef();
+			m->r = d.DesktopCoordinates; m->name = d.DeviceName;
+			MONITORINFOEXW mi = {}; mi.cbSize = sizeof mi;
+			if (GetMonitorInfoW(d.Monitor, &mi)) m->name = mi.szDevice;
+			DISPLAY_DEVICEW dd = {}; dd.cb = sizeof dd;
+			if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, 0)) m->name += std::wstring(L" ") + dd.DeviceString;
+			v.push_back(m);
+		}
+	}
+	return v;
+}
+
+// ---- JPEG through Windows' own codec
+struct Jpeg {
+	Com<IWICImagingFactory> f;
+	bool init() { return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))); }
+	bool encode(const uint8_t *bgrx, int w, int h, float q, std::vector<uint8_t> &out)
+	{
+		Com<IStream> s;
+		if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &s))) return false;
+		Com<IWICBitmapEncoder> e;
+		if (FAILED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &e)) || FAILED(e->Initialize(s, WICBitmapEncoderNoCache))) return false;
+		Com<IWICBitmapFrameEncode> fr; Com<IPropertyBag2> bag;
+		if (FAILED(e->CreateNewFrame(&fr, &bag))) return false;
+		PROPBAG2 opt = {}; opt.pstrName = (LPOLESTR)L"ImageQuality";
+		VARIANT val; VariantInit(&val); val.vt = VT_R4; val.fltVal = q;
+		bag->Write(1, &opt, &val);
+		PROPBAG2 sub = {}; sub.pstrName = (LPOLESTR)L"JpegYCrCbSubsampling"; // 4:2:0
+		VARIANT sv; VariantInit(&sv); sv.vt = VT_UI1; sv.bVal = 1; // WICJpegYCrCbSubsampling420
+		bag->Write(1, &sub, &sv);
+		if (FAILED(fr->Initialize(bag)) || FAILED(fr->SetSize(w, h))) return false;
+		WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGR;
+		fr->SetPixelFormat(&pf);
+		if (FAILED(fr->WritePixels(h, w * 4, w * h * 4, (BYTE *)bgrx)) || FAILED(fr->Commit()) || FAILED(e->Commit())) return false;
+		HGLOBAL g; GetHGlobalFromStream(s, &g);
+		STATSTG st; s->Stat(&st, STATFLAG_NONAME);
+		out.resize((size_t)st.cbSize.QuadPart);
+		void *p = GlobalLock(g); memcpy(out.data(), p, out.size()); GlobalUnlock(g);
+		return true;
+	}
+};
+
+// area average of the monitor's picture into w x h (a monitor of exactly that size: copied 1:1)
+static void shrink(const uint8_t *src, int sw, int sh, int pitch, uint8_t *dst, int w, int h)
+{
+	for (int y = 0; y < h; y++) {
+		const int y0 = y * sh / h, y1 = std::max(y0 + 1, (y + 1) * sh / h);
+		for (int x = 0; x < w; x++) {
+			const int x0 = x * sw / w, x1 = std::max(x0 + 1, (x + 1) * sw / w);
+			unsigned b = 0, g = 0, r = 0, n = 0;
+			for (int yy = y0; yy < y1; yy += 1 + (y1 - y0 > 2))
+				for (int xx = x0; xx < x1; xx += 1 + (x1 - x0 > 2)) {
+					const uint8_t *p = src + yy * pitch + xx * 4;
+					b += p[0]; g += p[1]; r += p[2]; n++;
+				}
+			uint8_t *d = dst + (y * w + x) * 4;
+			d[0] = (uint8_t)(b / n); d[1] = (uint8_t)(g / n); d[2] = (uint8_t)(r / n); d[3] = 255;
+		}
+	}
+}
+
+// the mouse pointer (the desktop copy leaves it out): a small arrow, black edge, white inside
+static void draw_pointer(uint8_t *img, int w, int h, int px, int py)
+{
+	static const char *A[] = {"X", "XX", "X.X", "X..X", "X...X", "X....X", "X.....X", "X......X", "X.......X", "X....XXXX", "X..X.X", "X.X X.X", "XX  X.X", "X    XX"};
+	for (int r = 0; r < 14; r++)
+		for (int c = 0; A[r][c]; c++) {
+			const int x = px + c, y = py + r;
+			if (A[r][c] == ' ' || x < 0 || y < 0 || x >= w || y >= h) continue;
+			uint8_t *d = img + (y * w + x) * 4;
+			const uint8_t v = A[r][c] == 'X' ? 0 : 255;
+			d[0] = d[1] = d[2] = v;
+		}
+}
+
+static void mouse(const RECT &mr, int mx, int my, DWORD flags, int wheel = 0)
+{
+	const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+	const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+	INPUT in = {}; in.type = INPUT_MOUSE;
+	in.mi.dx = (LONG)std::lround((mr.left + mx - vx) * 65535.0 / (vw - 1));
+	in.mi.dy = (LONG)std::lround((mr.top + my - vy) * 65535.0 / (vh - 1));
+	in.mi.mouseData = (DWORD)wheel;
+	in.mi.dwFlags = flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+	SendInput(1, &in, sizeof in);
+}
+
+int main(int argc, char **argv)
+{
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+	int want = -1, quality = 80, fps = 60;
+	bool list = false;
+	for (int i = 1; i < argc; i++) {
+		std::string a = argv[i];
+		if (a.rfind("--monitor=", 0) == 0) want = atoi(a.c_str() + 10);
+		else if (a.rfind("--quality=", 0) == 0) quality = std::clamp(atoi(a.c_str() + 10), 10, 100);
+		else if (a.rfind("--fps=", 0) == 0) fps = std::clamp(atoi(a.c_str() + 6), 1, 60);
+		else if (a == "--list") list = true;
+	}
+	auto mons = monitors();
+	for (size_t i = 0; i < mons.size(); i++) {
+		const RECT &r = mons[i]->r;
+		wprintf(L"monitor %zu: %ldx%ld at %ld,%ld  %ls\n", i, r.right - r.left, r.bottom - r.top, r.left, r.top, mons[i]->name.c_str());
+	}
+	if (list || mons.empty()) return 0;
+	if (want < 0 || want >= (int)mons.size()) { // the smallest monitor (a virtual 960x544 one, when there is one)
+		want = 0;
+		for (size_t i = 1; i < mons.size(); i++) {
+			const RECT &a = mons[i]->r, &b = mons[want]->r;
+			if ((a.right - a.left) * (a.bottom - a.top) < (b.right - b.left) * (b.bottom - b.top)) want = (int)i;
+		}
+	}
+	Mon &M = *mons[want];
+	const int MW = M.r.right - M.r.left, MH = M.r.bottom - M.r.top;
+	const double s = std::min((double)VW / MW, (double)VH / MH);
+	const int OW = std::min(VW, (int)std::lround(MW * s)) & ~1, OH = std::min(VH, (int)std::lround(MH * s)) & ~1;
+	wprintf(L"showing monitor %d (%dx%d) as %dx%d on the Vita\n", want, MW, MH, OW, OH);
+
+	// the Vita app, then the line for the pictures
+	try { Vita v; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
+	catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); return 1; }
+	std::this_thread::sleep_for(std::chrono::seconds(2));
+	SerialLine line;
+	std::atomic<bool> run{true}, alive{false};
+	std::atomic<int> shown{0};
+	for (int tries = 0; tries < 20 && !alive; tries++) {
+		for (auto &name : Port::find()) {
+			if (!line.open(name)) continue;
+			InputMsg m;
+			for (int k = 0; k < 4 && !alive; k++)
+				if (line.read(&m, sizeof m) == sizeof m && m.magic == MAGIC_INPUT) alive = true;
+			if (alive) { printf("Vita app on %s\n", name.c_str()); break; }
+			line.close();
+		}
+		if (!alive) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	}
+	if (!alive) { printf("the Vita app did not answer\n"); return 1; }
+
+	// touch and buttons -> mouse on that monitor
+	std::thread reader([&] {
+		InputMsg m, last = {};
+		uint8_t buf[256]; size_t have = 0;
+		auto quiet = std::chrono::steady_clock::now();
+		while (run) {
+			size_t g = line.read(buf + have, sizeof buf - have);
+			if (!g) {
+				if (std::chrono::steady_clock::now() - quiet > std::chrono::seconds(4)) { printf("the Vita app is gone\n"); run = false; }
+				continue;
+			}
+			quiet = std::chrono::steady_clock::now();
+			have += g;
+			size_t at = 0;
+			while (have - at >= sizeof m) {
+				memcpy(&m, buf + at, sizeof m);
+				if (m.magic != MAGIC_INPUT) { at++; continue; }
+				at += sizeof m;
+				shown = m.frames_ok;
+				// touch 1920x1088 -> the picture on the Vita -> the monitor
+				const double tx = m.x / 2.0 - (VW - OW) / 2.0, ty = m.y / 2.0 - (VH - OH) / 2.0;
+				const int mx = std::clamp((int)std::lround(tx * MW / OW), 0, MW - 1), my = std::clamp((int)std::lround(ty * MH / OH), 0, MH - 1);
+				if (m.down && !last.down) mouse(M.r, mx, my, MOUSEEVENTF_LEFTDOWN);
+				else if (m.down) mouse(M.r, mx, my, 0);
+				else if (last.down) { POINT p; GetCursorPos(&p); mouse(M.r, p.x - M.r.left, p.y - M.r.top, MOUSEEVENTF_LEFTUP); }
+				const uint32_t press = m.buttons & ~last.buttons, rel = ~m.buttons & last.buttons;
+				POINT p; GetCursorPos(&p);
+				const int cx = p.x - M.r.left, cy = p.y - M.r.top;
+				if (press & B_RT) mouse(M.r, cx, cy, MOUSEEVENTF_RIGHTDOWN);
+				if (rel & B_RT) mouse(M.r, cx, cy, MOUSEEVENTF_RIGHTUP);
+				if (press & B_CROSS) mouse(M.r, cx, cy, MOUSEEVENTF_LEFTDOWN);
+				if (rel & B_CROSS) mouse(M.r, cx, cy, MOUSEEVENTF_LEFTUP);
+				if (m.buttons & B_UP) mouse(M.r, cx, cy, MOUSEEVENTF_WHEEL, WHEEL_DELTA / 2);
+				if (m.buttons & B_DOWN) mouse(M.r, cx, cy, MOUSEEVENTF_WHEEL, -WHEEL_DELTA / 2);
+				last = m;
+			}
+			memmove(buf, buf + at, have - at); have -= at;
+		}
+	});
+
+	// the monitor's pictures
+	Com<ID3D11Device> dev; Com<ID3D11DeviceContext> ctx;
+	D3D11CreateDevice(M.ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+	Com<IDXGIOutputDuplication> dup;
+	Com<ID3D11Texture2D> stage;
+	Jpeg jpeg; jpeg.init();
+	std::vector<uint8_t> pic(OW * OH * 4), out, msg;
+	uint32_t seq = 0;
+	auto last_sent = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+	bool fresh = true;
+	unsigned sent = 0, bytes = 0; auto tick = std::chrono::steady_clock::now();
+	while (run) {
+		if (!dup && FAILED(M.out->DuplicateOutput(dev, &dup))) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
+		DXGI_OUTDUPL_FRAME_INFO fi; Com<IDXGIResource> res;
+		HRESULT hr = dup->AcquireNextFrame(1000 / fps, &fi, &res);
+		if (hr == DXGI_ERROR_ACCESS_LOST) { dup.p->Release(); dup.p = nullptr; continue; }
+		if (SUCCEEDED(hr)) {
+			Com<ID3D11Texture2D> tex; res->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex);
+			D3D11_TEXTURE2D_DESC d; tex->GetDesc(&d);
+			if (!stage) { d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0; dev->CreateTexture2D(&d, nullptr, &stage); }
+			ctx->CopyResource(stage, tex);
+			dup->ReleaseFrame();
+			D3D11_MAPPED_SUBRESOURCE mp;
+			if (SUCCEEDED(ctx->Map(stage, 0, D3D11_MAP_READ, 0, &mp))) {
+				shrink((const uint8_t *)mp.pData, MW, MH, mp.RowPitch, pic.data(), OW, OH);
+				ctx->Unmap(stage, 0);
+				fresh = true;
+			}
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (!fresh && now - last_sent < std::chrono::milliseconds(500)) continue; // (unchanged: once in a while anyway)
+		if (now - last_sent < std::chrono::milliseconds(1000 / fps)) continue;
+		std::vector<uint8_t> img = pic;
+		CURSORINFO ci = {}; ci.cbSize = sizeof ci;
+		if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && PtInRect(&M.r, ci.ptScreenPos))
+			draw_pointer(img.data(), OW, OH, (ci.ptScreenPos.x - M.r.left) * OW / MW, (ci.ptScreenPos.y - M.r.top) * OH / MH);
+		if (!jpeg.encode(img.data(), OW, OH, quality / 100.0f, out)) continue;
+		FrameHead fh = {MAGIC_FRAME, (uint32_t)out.size(), (uint16_t)OW, (uint16_t)OH, seq++};
+		msg.resize(sizeof fh + out.size());
+		memcpy(msg.data(), &fh, sizeof fh); memcpy(msg.data() + sizeof fh, out.data(), out.size());
+		if (msg.size() % 512 == 0) msg.push_back(0); // (ends with a short packet)
+		if (!line.write(msg.data(), msg.size())) { printf("write failed\n"); std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
+		last_sent = now; fresh = false;
+		sent++; bytes += (unsigned)msg.size();
+		if (now - tick > std::chrono::seconds(5)) {
+			printf("%.1f pictures/s, %.0f KB each, Vita shown %d\n", sent / 5.0, bytes / 1024.0 / std::max(1u, sent), (int)shown);
+			sent = bytes = 0; tick = now;
+		}
+	}
+	run = false;
+	reader.join();
+	line.close();
+	return 0;
+}
