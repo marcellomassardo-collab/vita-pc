@@ -55,11 +55,51 @@ inline int state()
 	return s;
 }
 
-// the virtual monitor out of the desktop
+// where the virtual monitor sits in the desktop: kept in HKCU\Software\VitaSecondScreen (where the user last put it;
+// at first on the left of the main screen, top edges in line)
+inline bool saved_place(POINTL &at)
+{
+	DWORD v[2], n = sizeof v;
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\VitaSecondScreen", L"Place", RRF_RT_REG_BINARY, nullptr, v, &n) != ERROR_SUCCESS || n != sizeof v) return false;
+	at.x = (LONG)v[0]; at.y = (LONG)v[1];
+	return true;
+}
+inline void save_place(POINTL at)
+{
+	HKEY k;
+	if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\VitaSecondScreen", 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+	const DWORD v[2] = {(DWORD)at.x, (DWORD)at.y};
+	RegSetValueExW(k, L"Place", 0, REG_BINARY, (const BYTE *)v, sizeof v);
+	RegCloseKey(k);
+}
+inline DISPLAYCONFIG_SOURCE_MODE *vdd_source(std::vector<DISPLAYCONFIG_PATH_INFO> &paths, std::vector<DISPLAYCONFIG_MODE_INFO> &modes)
+{
+	for (auto &p : paths)
+		if (is_vdd(p) && p.sourceInfo.modeInfoIdx < modes.size() && modes[p.sourceInfo.modeInfoIdx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+			return &modes[p.sourceInfo.modeInfoIdx].sourceMode;
+	return nullptr;
+}
+// the virtual monitor where it was last time (or on the left of the main screen)
+inline void place()
+{
+	std::vector<DISPLAYCONFIG_PATH_INFO> paths; std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+	if (!query(QDC_ONLY_ACTIVE_PATHS, paths, modes)) return;
+	DISPLAYCONFIG_SOURCE_MODE *m = vdd_source(paths, modes);
+	if (!m) return;
+	POINTL at;
+	if (!saved_place(at)) { at.x = -(LONG)m->width; at.y = 0; }
+	if (m->position.x == at.x && m->position.y == at.y) return;
+	m->position = at;
+	SetDisplayConfig((UINT32)paths.size(), paths.data(), (UINT32)modes.size(), modes.data(),
+	                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
+}
+
+// the virtual monitor out of the desktop (its place remembered)
 inline bool leave()
 {
 	std::vector<DISPLAYCONFIG_PATH_INFO> paths; std::vector<DISPLAYCONFIG_MODE_INFO> modes;
 	if (!query(QDC_ONLY_ACTIVE_PATHS, paths, modes)) return false;
+	if (auto *m = vdd_source(paths, modes)) save_place(m->position);
 	std::vector<DISPLAYCONFIG_PATH_INFO> keep;
 	bool found = false;
 	for (auto &p : paths) {
@@ -100,8 +140,10 @@ inline bool join()
 	// the screens already there keep their modes and places; the new one gets its own from Windows
 	for (auto &p : want)
 		if (!(p.flags & DISPLAYCONFIG_PATH_ACTIVE)) p.flags |= DISPLAYCONFIG_PATH_ACTIVE;
-	return SetDisplayConfig((UINT32)want.size(), want.data(), (UINT32)modes.size(), modes.data(),
-	                        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE) == ERROR_SUCCESS;
+	if (SetDisplayConfig((UINT32)want.size(), want.data(), (UINT32)modes.size(), modes.data(),
+	                     SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE) != ERROR_SUCCESS) return false;
+	place();
+	return true;
 }
 
 } // namespace vdd

@@ -56,10 +56,11 @@ endif()
 
 # Second Screen: a monitor of the PC on the Vita over USB (Windows: desktop copy, Windows' JPEG codec)
 if(WIN32)
-  add_executable(SecondScreen src/second_screen_win.cpp src/usb.cpp src/port_win.cpp src/text.cpp)
+  add_executable(SecondScreen WIN32 src/second_screen_win.cpp src/usb.cpp src/port_win.cpp src/text.cpp)
   target_link_libraries(SecondScreen PRIVATE SDL3::SDL3-static)
   if(MSVC)
     target_compile_options(SecondScreen PRIVATE /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS)
+    target_link_options(SecondScreen PRIVATE /ENTRY:mainCRTStartup)
   endif()
 
   # its installer, with everything inside (made only when the other pieces are given):
