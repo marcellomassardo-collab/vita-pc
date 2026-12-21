@@ -61,4 +61,26 @@ if(WIN32)
   if(MSVC)
     target_compile_options(SecondScreen PRIVATE /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS)
   endif()
+
+  # its installer, with everything inside (made only when the other pieces are given):
+  #   -DSS_DRIVER=<folder with MttVDD.inf/.dll/.cat> -DSS_VPK=<the Second Screen .vpk>
+  #   -DSS_PLUGIN=<vitacompanion.suprx> -DSS_KERNEL=<vitacompanion_kernel.skprx>  (the monitor's settings: setup/)
+  if(SS_DRIVER AND SS_VPK AND SS_PLUGIN AND SS_KERNEL)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(SS_SETTINGS ${CMAKE_CURRENT_SOURCE_DIR}/setup/vdd_settings.xml)
+    set(SS_PAYLOAD ${CMAKE_CURRENT_BINARY_DIR}/second_screen_payload.bin)
+    add_custom_command(OUTPUT ${SS_PAYLOAD}
+      COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_setup.py ${SS_PAYLOAD} $<TARGET_FILE:SecondScreen>
+              ${SS_DRIVER} ${SS_SETTINGS} ${SS_VPK} ${SS_PLUGIN} ${SS_KERNEL}
+      DEPENDS SecondScreen ${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_setup.py ${SS_SETTINGS} ${SS_VPK} ${SS_PLUGIN} ${SS_KERNEL})
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/second_screen_setup.rc "PAYLOAD RCDATA \"second_screen_payload.bin\"\n")
+    set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/second_screen_setup.rc PROPERTIES OBJECT_DEPENDS ${SS_PAYLOAD})
+    add_executable(SecondScreenSetup WIN32 src/second_screen_setup_win.cpp src/usb.cpp src/port_win.cpp src/text.cpp
+                   ${CMAKE_CURRENT_BINARY_DIR}/second_screen_setup.rc)
+    target_link_libraries(SecondScreenSetup PRIVATE SDL3::SDL3-static)
+    if(MSVC)
+      target_compile_options(SecondScreenSetup PRIVATE /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS)
+      target_link_options(SecondScreenSetup PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
+    endif()
+  endif()
 endif()

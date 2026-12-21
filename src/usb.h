@@ -27,6 +27,8 @@ public:
 	std::vector<Entry> list(const std::string &path);
 	bool is_dir(const std::string &path);
 	void make_dir(const std::string &path); // with the folders above it
+	void remove(const std::string &path); // a file or an empty folder
+	void rename(const std::string &from, const std::string &to);
 	void get(const std::string &path, const std::string &local);
 	void put(const std::string &local, const std::string &path);
 private:

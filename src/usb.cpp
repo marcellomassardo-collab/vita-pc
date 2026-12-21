@@ -7,7 +7,7 @@
 #include <fstream>
 
 namespace fs = std::filesystem;
-enum : uint32_t { PING, COMMAND, GET, PUT, LIST, STAT, MKDIR };
+enum : uint32_t { PING, COMMAND, GET, PUT, LIST, STAT, MKDIR, REMOVE, RENAME };
 static const size_t BLOCK = 512, CHUNK = 64 * 1024, PIECE = 10 * BLOCK;
 #pragma pack(push, 1)
 struct Request { char magic[4]; uint32_t sequence, op, flags; uint64_t size, offset; char text[480]; };
@@ -98,6 +98,8 @@ std::string Vita::data(uint32_t op, const std::string &text)
 
 std::string Vita::command(const std::string &text) { return data(COMMAND, text); }
 bool Vita::is_dir(const std::string &path) { return request(STAT, path).result == 1; }
+void Vita::remove(const std::string &path) { request(REMOVE, path); }
+void Vita::rename(const std::string &from, const std::string &to) { request(RENAME, from + std::string(1, '\0') + to); }
 
 std::vector<Entry> Vita::list(const std::string &path)
 {
