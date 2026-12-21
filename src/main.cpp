@@ -113,6 +113,8 @@ public:
 		controls.window(view.get());
 		sound.volume(level());
 		if (level()) sound.open();
+		// the Vita's own screen goes dark while it is shown here (OLED); "Vita screen on" lights it, closing the window too
+		if (!dark) job([=] { if (line.cmd("panel off").find("Unknown") == std::string::npos) dark = true; });
 		say(tr("F11 full screen, F2 photo, F3 record, Esc closes. Arrows, X C S D, Q E, 1 3, Enter = buttons; mouse = touch."));
 	}
 	void close_screen()
@@ -141,6 +143,12 @@ public:
 			}
 			if (eye->state < 0 && view->alive()) { say(tr("The camera does not open: is another program using it?")); view->close(); }
 			else if (!frames->count && view->alive() && SDL_GetTicks() - opened > 12000) { say(tr("No picture from the Vita: press Restart and try again")); view->close(); }
+			if (view->alive() && !marking && SDL_GetTicks() - marked > 2000) { // the emulators see the window is open, and send their picture 1:1
+				marked = SDL_GetTicks();
+				if (marker.joinable()) marker.join();
+				marking = true;
+				marker = std::thread([this] { try { line.mark(MARK_FILE); } catch (std::exception &) {} marking = false; });
+			}
 			if (!view->alive()) close_screen();
 		}
 		if (relight && !busy) { relight = false; job([this] { light_up(); }); }
@@ -253,6 +261,7 @@ public:
 		while (recorder.busy()) SDL_Delay(10);
 		if (worker.joinable()) worker.join();
 		if (camera.joinable()) camera.join();
+		if (marker.joinable()) marker.join();
 		close_screen();
 		light_up();
 	}
@@ -269,7 +278,9 @@ private:
 	std::mutex ms;
 	std::string status = tr("Ready");
 	std::vector<std::string> chosen, sending;
-	std::thread worker, camera;
+	std::thread worker, camera, marker;
+	std::atomic<bool> marking{false};
+	uint64_t marked = 0;
 	std::unique_ptr<Frames> frames;
 	std::unique_ptr<Viewer> view;
 	std::unique_ptr<Eye> eye;

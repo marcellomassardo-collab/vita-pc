@@ -44,5 +44,17 @@ private:
 	std::vector<uint8_t> half;
 };
 
+// While the window is open the emulators (Saturn, PS1, Flycast) send their picture 1:1, and say in row 0 where it is
+// and the shape it is meant to be seen with: only that rectangle is drawn, so an enlargement starts from the real picture.
+struct Mark {
+	int x = 0, y = 0, w = 0, h = 0, an = 0, ad = 0; // an:ad 0:0 = the rectangle's own shape
+	bool on() const { return w > 0; }
+	double shape() const { return an && ad ? (double)an / ad : (double)w / h; }
+	bool operator!=(const Mark &o) const { return x != o.x || y != o.y || w != o.w || h != o.h || an != o.an || ad != o.ad; }
+};
+Mark read_mark(const uint8_t *p, int W, int H);
+// The file whose time the emulators watch (touched every 2 seconds while the window is open).
+extern const char *const MARK_FILE;
+
 // Full range BT.601 (what the Vita sends, as JPEG does) to RGB, for photos.
 void to_rgb(const uint8_t *nv12, int W, int H, std::vector<uint8_t> &rgb);
