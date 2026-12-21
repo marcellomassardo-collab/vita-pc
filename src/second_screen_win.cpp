@@ -24,7 +24,7 @@
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
 
-static const uint32_t MAGIC_FRAME = 0x31435356u, MAGIC_INPUT = 0x31545356u;
+static const uint32_t MAGIC_FRAME = 0x31435356u, MAGIC_STRIPS = 0x32435356u, MAGIC_INPUT = 0x31545356u;
 static const int VW = 960, VH = 544;
 #pragma pack(push, 1)
 struct FrameHead { uint32_t magic, size; uint16_t w, h; uint32_t seq; };
@@ -101,6 +101,7 @@ static std::vector<Mon *> monitors()
 // ---- JPEG through Windows' own codec
 struct Jpeg {
 	Com<IWICImagingFactory> f;
+	std::vector<uint8_t> packed;
 	bool init() { return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))); }
 	bool encode(const uint8_t *bgrx, int w, int h, float q, std::vector<uint8_t> &out)
 	{
@@ -119,7 +120,14 @@ struct Jpeg {
 		if (FAILED(fr->Initialize(bag)) || FAILED(fr->SetSize(w, h))) return false;
 		WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGR;
 		fr->SetPixelFormat(&pf);
-		if (FAILED(fr->WritePixels(h, w * 4, w * h * 4, (BYTE *)bgrx)) || FAILED(fr->Commit()) || FAILED(e->Commit())) return false;
+		// the JPEG encoder takes 24 bits a pixel (it says so by changing pf): packed to 3 bytes
+		const BYTE *px = bgrx; UINT stride = w * 4;
+		if (pf == GUID_WICPixelFormat24bppBGR) {
+			packed.resize((size_t)w * h * 3);
+			for (size_t i = 0, n = (size_t)w * h; i < n; i++) memcpy(&packed[i * 3], bgrx + i * 4, 3);
+			px = packed.data(); stride = w * 3;
+		} else if (pf != GUID_WICPixelFormat32bppBGR) return false;
+		if (FAILED(fr->WritePixels(h, stride, stride * h, (BYTE *)px)) || FAILED(fr->Commit()) || FAILED(e->Commit())) return false;
 		HGLOBAL g; GetHGlobalFromStream(s, &g);
 		STATSTG st; s->Stat(&st, STATFLAG_NONAME);
 		out.resize((size_t)st.cbSize.QuadPart);
@@ -175,15 +183,17 @@ static void mouse(const RECT &mr, int mx, int my, DWORD flags, int wheel = 0)
 
 int main(int argc, char **argv)
 {
+	setvbuf(stdout, nullptr, _IONBF, 0); // (the lines show up at once, also in a log)
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-	int want = -1, quality = 80, fps = 60;
+	int want = -1, quality = 80, fps = 60, strips = 3;
 	bool list = false;
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a.rfind("--monitor=", 0) == 0) want = atoi(a.c_str() + 10);
 		else if (a.rfind("--quality=", 0) == 0) quality = std::clamp(atoi(a.c_str() + 10), 10, 100);
 		else if (a.rfind("--fps=", 0) == 0) fps = std::clamp(atoi(a.c_str() + 6), 1, 60);
+		else if (a.rfind("--strips=", 0) == 0) strips = std::clamp(atoi(a.c_str() + 9), 1, 4);
 		else if (a == "--list") list = true;
 	}
 	auto mons = monitors();
@@ -205,23 +215,36 @@ int main(int argc, char **argv)
 	const int OW = std::min(VW, (int)std::lround(MW * s)) & ~1, OH = std::min(VH, (int)std::lround(MH * s)) & ~1;
 	wprintf(L"showing monitor %d (%dx%d) as %dx%d on the Vita\n", want, MW, MH, OW, OH);
 
-	// the Vita app, then the line for the pictures
-	try { Vita v; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
-	catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); return 1; }
-	std::this_thread::sleep_for(std::chrono::seconds(2));
+	// the Vita app (already open: it holds the line and vitacompanion is busy), then the line for the pictures
 	SerialLine line;
 	std::atomic<bool> run{true}, alive{false};
 	std::atomic<int> shown{0};
-	for (int tries = 0; tries < 20 && !alive; tries++) {
-		for (auto &name : Port::find()) {
-			if (!line.open(name)) continue;
-			InputMsg m;
-			for (int k = 0; k < 4 && !alive; k++)
-				if (line.read(&m, sizeof m) == sizeof m && m.magic == MAGIC_INPUT) alive = true;
-			if (alive) { printf("Vita app on %s\n", name.c_str()); break; }
-			line.close();
+	auto look = [&](int tries) {
+		for (int t = 0; t < tries && !alive; t++) {
+			for (auto &name : Port::find()) {
+				if (!line.open(name)) { printf("%s: busy\n", name.c_str()); continue; }
+				// (a read gives what has come so far, maybe part of a message: the magic is looked for in what piles up)
+				std::vector<uint8_t> got;
+				const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+				while (!alive && std::chrono::steady_clock::now() < until) {
+					uint8_t b[256];
+					const size_t g = line.read(b, sizeof b);
+					got.insert(got.end(), b, b + g);
+					for (size_t i = 0; i + 4 <= got.size() && !alive; i++)
+						if (!memcmp(&got[i], &MAGIC_INPUT, 4)) alive = true;
+				}
+				if (alive) { printf("Vita app on %s\n", name.c_str()); break; }
+				line.close();
+			}
+			if (!alive && t + 1 < tries) std::this_thread::sleep_for(std::chrono::milliseconds(500));
 		}
-		if (!alive) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	};
+	look(1);
+	if (!alive) {
+		try { Vita v; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
+		catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); return 1; }
+		std::this_thread::sleep_for(std::chrono::seconds(2));
+		look(20);
 	}
 	if (!alive) { printf("the Vita app did not answer\n"); return 1; }
 
@@ -301,10 +324,25 @@ int main(int argc, char **argv)
 		CURSORINFO ci = {}; ci.cbSize = sizeof ci;
 		if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && PtInRect(&M.r, ci.ptScreenPos))
 			draw_pointer(img.data(), OW, OH, (ci.ptScreenPos.x - M.r.left) * OW / MW, (ci.ptScreenPos.y - M.r.top) * OH / MH);
-		if (!jpeg.encode(img.data(), OW, OH, quality / 100.0f, out)) continue;
-		FrameHead fh = {MAGIC_FRAME, (uint32_t)out.size(), (uint16_t)OW, (uint16_t)OH, seq++};
-		msg.resize(sizeof fh + out.size());
-		memcpy(msg.data(), &fh, sizeof fh); memcpy(msg.data() + sizeof fh, out.data(), out.size());
+		// horizontal strips, each its own JPEG: the Vita decodes them on its cores at the same time
+		// (heights a multiple of 16, the JPEG blocks; the last one takes the rest)
+		std::vector<std::vector<uint8_t>> parts(strips);
+		bool good = true;
+		for (int k = 0, y = 0; k < strips && good; k++) {
+			const int sh = k + 1 < strips ? (OH / strips) & ~15 : OH - y;
+			good = jpeg.encode(img.data() + (size_t)y * OW * 4, OW, sh, quality / 100.0f, parts[k]);
+			y += sh;
+		}
+		if (!good) continue;
+		uint32_t total = 4 + 4 * strips;
+		for (auto &p : parts) total += (uint32_t)p.size();
+		FrameHead fh = {MAGIC_STRIPS, total, (uint16_t)OW, (uint16_t)OH, seq++};
+		msg.resize(sizeof fh);
+		memcpy(msg.data(), &fh, sizeof fh);
+		const uint32_t n = strips;
+		msg.insert(msg.end(), (const uint8_t *)&n, (const uint8_t *)&n + 4);
+		for (auto &p : parts) { const uint32_t l = (uint32_t)p.size(); msg.insert(msg.end(), (const uint8_t *)&l, (const uint8_t *)&l + 4); }
+		for (auto &p : parts) msg.insert(msg.end(), p.begin(), p.end());
 		if (msg.size() % 512 == 0) msg.push_back(0); // (ends with a short packet)
 		if (!line.write(msg.data(), msg.size())) { printf("write failed\n"); std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
 		last_sent = now; fresh = false;
