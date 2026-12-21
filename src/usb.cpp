@@ -189,4 +189,18 @@ void Line::rest()
 	mx.unlock();
 }
 
+void Line::mark(const std::string &path)
+{
+	std::lock_guard<std::mutex> l(mx);
+	const bool mine = !v; // (every 2 seconds: kept open, other programs would always find the port busy)
+	try {
+		if (!v) v = std::make_unique<Vita>();
+		if (!folder) { v->make_dir(path.substr(0, path.rfind('/'))); folder = true; }
+		const std::string local = (fs::temp_directory_path() / "vita_mark.txt").u8string();
+		{ std::ofstream o(fs::u8path(local)); o << SDL_GetTicks() << "\n"; }
+		v->put(local, path);
+	} catch (std::exception &) { v.reset(); throw; }
+	if (mine) v.reset();
+}
+
 void Line::close() { std::lock_guard<std::mutex> l(mx); v.reset(); }

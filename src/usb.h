@@ -46,9 +46,11 @@ public:
 	std::string cmd(const std::string &c);
 	void use(const std::function<void(Vita &)> &f);
 	void rest();
+	void mark(const std::string &path); // a tiny file with a new time, the line let go at once if it was not open
 	void close();
 private:
 	std::mutex mx;
 	std::unique_ptr<Vita> v;
 	uint64_t last = 0;
+	bool folder = false;
 };

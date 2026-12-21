@@ -94,6 +94,27 @@ const uint8_t *Halver::halve(const uint8_t *p, int W, int H)
 	return half.data();
 }
 
+// 80 cells of 4 pixels (lit = 1: white before, dark gray now): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits, the sum of the bytes.
+const char *const MARK_FILE = "ux0:data/vita_pc/vsr";
+Mark read_mark(const uint8_t *p, int W, int H)
+{
+	Mark m;
+	if (W < 320) return m;
+	uint8_t b[10] = {};
+	for (int i = 0; i < 80; i++) if (p[4 * i + 2] > 32) b[i / 8] |= 0x80 >> (i % 8);
+	if (b[0] != 0xA5 || b[1] != 0x5A) return m;
+	uint8_t sum = 0;
+	for (int i = 0; i < 9; i++) sum += b[i];
+	if (sum != b[9]) return m;
+	uint64_t q = 0;
+	for (int i = 0; i < 7; i++) q = q << 8 | b[2 + i];
+	q <<= 8;
+	int x = (int)(q >> 53 & 2047), y = (int)(q >> 42 & 2047), w = (int)(q >> 31 & 2047), h = (int)(q >> 20 & 2047);
+	if (w < 16 || h < 16 || x + w > W || y + h > H) return m;
+	m.x = x; m.y = y; m.w = w; m.h = h; m.an = (int)(q >> 14 & 63); m.ad = (int)(q >> 8 & 63);
+	return m;
+}
+
 void to_rgb(const uint8_t *n, int W, int H, std::vector<uint8_t> &rgb)
 {
 	rgb.resize((size_t)W * H * 3);

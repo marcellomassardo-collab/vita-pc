@@ -16,6 +16,7 @@ struct SdlViewer : Viewer {
 	SDL_Texture *t = nullptr;
 	inline static Uint32 frame_event = 0;
 	Halver halver;
+	Mark mark; // (the emulators' rectangle, or none)
 	std::atomic<bool> waiting{false};
 	bool full = false, dirty = true;
 	int tw = 0, th = 0, n = 0;
@@ -68,7 +69,8 @@ struct SdlViewer : Viewer {
 		if (!p && !dirty) return;
 		dirty = false;
 		if (p) {
-			bool two = halver.doubled(p, f.W, f.H);
+			mark = read_mark(p, f.W, f.H);
+			bool two = !mark.on() && halver.doubled(p, f.W, f.H); // (a marked picture is already 1:1)
 			int a = two ? f.W / 2 : f.W, b = two ? f.H / 2 : f.H;
 			if (two) p = halver.halve(p, f.W, f.H);
 			if (a != tw || b != th) {
@@ -91,9 +93,11 @@ struct SdlViewer : Viewer {
 		if (t) {
 			int cw, ch;
 			SDL_GetRenderOutputSize(r, &cw, &ch);
-			float s = std::min(cw / (float)tw, ch / (float)th);
-			SDL_FRect d = {std::round((cw - tw * s) / 2), std::round((ch - th * s) / 2), std::round(tw * s), std::round(th * s)};
-			SDL_RenderTexture(r, t, nullptr, &d);
+			const SDL_FRect src = mark.on() ? SDL_FRect{(float)mark.x, (float)mark.y, (float)mark.w, (float)mark.h} : SDL_FRect{0, 0, (float)tw, (float)th};
+			const float pw = mark.on() ? src.h * (float)mark.shape() : src.w, ph = src.h; // (drawn with the shape it is meant to have)
+			float s = std::min(cw / pw, ch / ph);
+			SDL_FRect d = {std::round((cw - pw * s) / 2), std::round((ch - ph * s) / 2), std::round(pw * s), std::round(ph * s)};
+			SDL_RenderTexture(r, t, &src, &d);
 		}
 		SDL_RenderPresent(r);
 		if (p) { Uint64 k = SDL_GetTicksNS() - came; sum += k; worst = std::max(worst, k); n++; }
