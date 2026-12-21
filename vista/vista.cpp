@@ -115,11 +115,11 @@ static void reader() {
 // Seen from the edges: in a doubled picture there are none inside a pair of columns or rows, only between pairs. Then each 2x2 becomes one pixel again.
 static int SW, SH; static std::vector<BYTE> half;
 // The emulators (Saturn, PS1, Flycast) send their picture 1:1 while this window is open, and say in row 0 where it is and its shape:
-// 80 cells of 4 pixels (white = 1): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits (0:0 = the picture's own), the sum of the bytes.
+// 80 cells of 4 pixels (lit = 1: white before, dark gray now): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits (0:0 = the picture's own), the sum of the bytes.
 // Only that rectangle goes to super resolution, drawn with its shape: no squares from a stretched picture to sharpen.
 static RECT crop = {}; static int cropAn = 0, cropAd = 0;
 static bool mark(const BYTE *p, RECT &r, int &an, int &ad) {
-	BYTE b[10] = {}; for (int i = 0; i < 80; i++) if (p[4 * i + 2] > 128) b[i / 8] |= 0x80 >> (i % 8);
+	BYTE b[10] = {}; for (int i = 0; i < 80; i++) if (p[4 * i + 2] > 32) b[i / 8] |= 0x80 >> (i % 8);
 	if (b[0] != 0xA5 || b[1] != 0x5A) return false; BYTE sum = 0; for (int i = 0; i < 9; i++) sum += b[i]; if (sum != b[9]) return false;
 	unsigned long long q = 0; for (int i = 0; i < 7; i++) q = q << 8 | b[2 + i]; q <<= 8;
 	int x = (int)(q >> 53 & 2047), y = (int)(q >> 42 & 2047), w = (int)(q >> 31 & 2047), h = (int)(q >> 20 & 2047); an = (int)(q >> 14 & 63); ad = (int)(q >> 8 & 63);
@@ -181,6 +181,7 @@ struct Video {
 		static const GUID PPE = {0xd43ce1b3, 0x1f4b, 0x48ac, {0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7}}, THDR = {0xfdd62bb4, 0x620b, 0x4fd7, {0x9a, 0xb3, 0x1e, 0x59, 0xd0, 0xd5, 0x44, 0xb3}};
 		struct { UINT v, m, on; } a = {1, 2, rsr && s > 1.0}; HRESULT h1 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &PPE, sizeof a, &a), h2 = S_FALSE; UINT can = 0;
 		if (hdr) { vctx->VideoProcessorGetStreamExtension(vp.Get(), 0, &THDR, sizeof can, &can); struct { UINT v, m, on : 1, res : 31; } b = {4, 3, 1, 0}; h2 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &THDR, sizeof b, &b); }
+		MONITORINFOEXW mi = {}; mi.cbSize = sizeof mi; GetMonitorInfoW(MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST), &mi); fprintf(stderr, "%ls: ", mi.szDevice); // (which screen: VSR on the laptop panel, wired to the Intel card)
 		fprintf(stderr, "window %ux%u, picture %dx%d (%s %ldx%ld), super resolution %s, HDR screen %s, RTX HDR %s\n", cw, ch, SW, SH, cut ? "cut" : "whole", src.right - src.left, src.bottom - src.top, a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off"); fflush(stderr); return true;
 	}
 	// The Vita sends full range with the BT.601 matrix (as JPEG does); super resolution and RTX HDR are made for video, 16-235 with BT.709: without this blacks are crushed and whites burnt.

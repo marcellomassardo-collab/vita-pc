@@ -108,6 +108,10 @@ class App(tk.Tk):
         for _ in range(100):
             if self.sch.n or not self.sch.is_alive(): break
             time.sleep(.1)
+        if self.sch.is_alive() and not self.buio: # the Vita's own screen goes dark while it is shown here (OLED); 'Vita screen on' lights it, closing the window too
+            try:
+                if 'Unknown' not in self.linea.cmd('panel off'): self.buio = True
+            except Exception: pass
         self.dico('F11 full screen, F2 photo, F3 record, Esc closes. Arrows, X C S D, Q E, Enter = buttons; mouse = touch.')
     def guarda(self):
         if self.acceso(): self.sch.vivo = False; return
