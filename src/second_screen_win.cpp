@@ -7,6 +7,7 @@
 #include "usb.h"
 #include "vdd_win.h"
 #include <windows.h>
+#include <shellapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wincodec.h>
@@ -24,6 +25,64 @@
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "user32.lib")
+
+// the icon by the clock while it runs: its menu stops it, a balloon says why it stopped
+static bool italian_ui() { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN; }
+static const wchar_t *TR(const wchar_t *en, const wchar_t *it) { return italian_ui() ? it : en; }
+struct Tray {
+	HWND w = nullptr; NOTIFYICONDATAW nid = {};
+	std::thread t; HANDLE stop = nullptr; HANDLE ready = nullptr;
+	static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+	{
+		Tray *me = (Tray *)GetWindowLongPtrW(h, GWLP_USERDATA);
+		if (m == WM_APP + 1 && me && (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU)) {
+			HMENU mn = CreatePopupMenu();
+			AppendMenuW(mn, MF_STRING, 1, TR(L"Stop the second screen", L"Spegni il secondo schermo"));
+			POINT p; GetCursorPos(&p);
+			SetForegroundWindow(h);
+			if (TrackPopupMenu(mn, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, nullptr) == 1) SetEvent(me->stop);
+			DestroyMenu(mn);
+			return 0;
+		}
+		if (m == WM_APP + 2) { PostQuitMessage(0); return 0; }
+		return DefWindowProcW(h, m, wp, lp);
+	}
+	void start(HANDLE s)
+	{
+		stop = s; ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		t = std::thread([this] {
+			WNDCLASSW c = {}; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"VitaSecondScreenTray";
+			RegisterClassW(&c);
+			w = CreateWindowW(c.lpszClassName, L"", 0, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr);
+			SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)this);
+			nid.cbSize = sizeof nid; nid.hWnd = w; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+			nid.uCallbackMessage = WM_APP + 1;
+			nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), L"ICON");
+			if (!nid.hIcon) nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+			wcscpy_s(nid.szTip, TR(L"Vita Second Screen: starting", L"Vita Second Screen: si avvia"));
+			Shell_NotifyIconW(NIM_ADD, &nid);
+			SetEvent(ready);
+			MSG m;
+			while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+			Shell_NotifyIconW(NIM_DELETE, &nid);
+			DestroyWindow(w);
+		});
+		WaitForSingleObject(ready, 3000);
+	}
+	void tip(const wchar_t *s) { if (!w) return; nid.uFlags = NIF_TIP; wcscpy_s(nid.szTip, s); Shell_NotifyIconW(NIM_MODIFY, &nid); }
+	void balloon(const wchar_t *s)
+	{
+		if (!w) return;
+		nid.uFlags = NIF_INFO; nid.dwInfoFlags = NIIF_WARNING;
+		wcscpy_s(nid.szInfoTitle, L"Vita Second Screen"); wcscpy_s(nid.szInfo, s);
+		Shell_NotifyIconW(NIM_MODIFY, &nid);
+		Sleep(4000); // (it stays a moment before the icon goes)
+	}
+	~Tray() { if (w) PostMessageW(w, WM_APP + 2, 0, 0); if (t.joinable()) t.join(); }
+};
 
 static const uint32_t MAGIC_FRAME = 0x31435356u, MAGIC_STRIPS = 0x32435356u, MAGIC_INPUT = 0x31545356u;
 static const int VW = 960, VH = 544;
@@ -184,6 +243,18 @@ static void mouse(const RECT &mr, int mx, int my, DWORD flags, int wheel = 0)
 
 int main(int argc, char **argv)
 {
+	// started from the Start menu there is nowhere to write: the lines go to %ProgramData%\VitaSecondScreen\log.txt
+	{
+		HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE);
+		if (!o || o == INVALID_HANDLE_VALUE || GetFileType(o) == FILE_TYPE_UNKNOWN) {
+			char d[MAX_PATH];
+			if (GetEnvironmentVariableA("ProgramData", d, MAX_PATH)) {
+				std::string dir = std::string(d) + "\\VitaSecondScreen";
+				CreateDirectoryA(dir.c_str(), nullptr);
+				freopen((dir + "\\log.txt").c_str(), "w", stdout);
+			}
+		}
+	}
 	setvbuf(stdout, nullptr, _IONBF, 0); // (the lines show up at once, also in a log)
 	// one at a time, and a switch: started again (or with --stop) it stops the one running, which gives the virtual
 	// monitor back; the Vita's START+SELECT stops it too
@@ -197,6 +268,8 @@ int main(int argc, char **argv)
 	}
 	if (stop_it || (other && !look_only)) { SetEvent(stop); return 0; }
 	if (!other) ResetEvent(stop);
+	static Tray tray; // (static: it goes last, after the virtual monitor is given back)
+	if (!look_only) tray.start(stop);
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 	int want = -1, quality = 80, fps = 60, strips = 3;
@@ -279,11 +352,20 @@ int main(int argc, char **argv)
 		// (the app may take the line before vitacompanion answers the launch: then it is looked for all the same)
 		bool sent = false;
 		try { Vita v; v.command("panel on"); sent = true; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
-		catch (std::exception &e) { printf("vitacompanion: %s\n", e.what()); if (!sent) return 1; }
+		catch (std::exception &e) {
+			printf("vitacompanion: %s\n", e.what());
+			if (!sent) { tray.balloon(TR(L"The Vita does not answer: is it on the cable, with vitacompanion?", L"La Vita non risponde: è sul cavo, con vitacompanion attivo?")); return 1; }
+		}
 		std::this_thread::sleep_for(std::chrono::seconds(2));
 		look(20);
 	}
-	if (!alive) { printf("the Vita app did not answer\n"); return 1; }
+	if (!alive) {
+		printf("the Vita app did not answer\n");
+		tray.balloon(TR(L"The Second Screen app on the Vita did not answer. Close a Vita viewer, if one is open, and try again.",
+		                L"L'app Second Screen sulla Vita non ha risposto. Chiudi il visore della Vita, se è aperto, e riprova."));
+		return 1;
+	}
+	tray.tip(TR(L"Vita Second Screen: on (click to stop it)", L"Vita Second Screen: acceso (clic per spegnerlo)"));
 
 	// touch and buttons -> mouse on that monitor
 	std::thread reader([&] {
@@ -390,8 +472,10 @@ int main(int argc, char **argv)
 			sent = bytes = 0; tick = now;
 		}
 	}
+	const bool gone = run == false;
 	run = false;
 	reader.join();
 	line.close();
+	if (gone) tray.balloon(TR(L"The Vita stopped answering (app closed or cable out): second screen off.", L"La Vita non risponde più (app chiusa o cavo staccato): secondo schermo spento."));
 	return 0;
 }
