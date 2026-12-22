@@ -36,13 +36,13 @@
 
 namespace fs = std::filesystem;
 
-static const wchar_t *NAME = L"Vita Second Screen", *VERSION = L"1.2";
+static const wchar_t *NAME = L"Vita Second Screen", *VERSION = L"1.3";
 static const wchar_t *UNINSTALL_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VitaSecondScreen";
 static const wchar_t *VDD_DIR = L"C:\\VirtualDisplayDriver"; // (the driver reads its settings there)
 static const char *HWID = "Root\\MttVDD";
 static const GUID DISPLAY_CLASS = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 
-static bool italian = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN;
+static bool italian; // (--lang=it; English otherwise)
 static const wchar_t *T(const wchar_t *en, const wchar_t *it) { return italian ? it : en; }
 
 // ---- the window: three choices, two buttons, what happens
@@ -219,6 +219,7 @@ static void make_shortcut(const fs::path &target)
 	if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&l)))) return;
 	l->SetPath(target.c_str());
 	l->SetWorkingDirectory(target.parent_path().c_str());
+	if (italian) l->SetArguments(L"--lang=it"); // (the program speaks as the setup did)
 	l->SetDescription(T(L"The Vita as a second screen: starts it, or stops it when it is on", L"La Vita come secondo schermo: lo accende, o lo spegne se è acceso"));
 	IPersistFile *f = nullptr;
 	if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&f)))) { f->Save(shortcut().c_str(), TRUE); f->Release(); }
@@ -432,6 +433,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 	const bool remove = cmd && wcsstr(cmd, L"/uninstall");
+	italian = cmd && wcsstr(cmd, L"--lang=it");
 	WNDCLASSW c = {};
 	c.lpfnWndProc = proc; c.hInstance = inst; c.lpszClassName = L"VitaSecondScreenSetup";
 	c.hCursor = LoadCursor(nullptr, IDC_ARROW); c.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);

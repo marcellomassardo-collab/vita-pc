@@ -63,11 +63,7 @@ static const std::unordered_map<std::string, const char *> IT = {
 
 void text_init(const char *forced)
 {
-	if (forced && *forced) { italian = !SDL_strncasecmp(forced, "it", 2); return; }
-	int n = 0;
-	SDL_Locale **l = SDL_GetPreferredLocales(&n);
-	italian = l && n > 0 && l[0]->language && !SDL_strcasecmp(l[0]->language, "it");
-	SDL_free(l);
+	italian = forced && !SDL_strncasecmp(forced, "it", 2); // English unless asked
 }
 
 const char *tr(const char *english)
