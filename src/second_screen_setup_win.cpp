@@ -36,7 +36,7 @@
 
 namespace fs = std::filesystem;
 
-static const wchar_t *NAME = L"Vita Second Screen", *VERSION = L"1.1";
+static const wchar_t *NAME = L"Vita Second Screen", *VERSION = L"1.2";
 static const wchar_t *UNINSTALL_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VitaSecondScreen";
 static const wchar_t *VDD_DIR = L"C:\\VirtualDisplayDriver"; // (the driver reads its settings there)
 static const char *HWID = "Root\\MttVDD";
