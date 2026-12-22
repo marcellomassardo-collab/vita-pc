@@ -6,6 +6,9 @@
 static bool italian;
 static const std::unordered_map<std::string, const char *> IT = {
 	{"Show the Vita", "Mostra la Vita"},
+	{"Vita Screen - waiting for the Vita", "Vita Screen - aspetto la Vita"},
+	{"The picture stopped: waiting for the Vita", "L'immagine si è fermata: aspetto la Vita"},
+	{"The picture is back", "L'immagine è tornata"},
 	{"Close the screen", "Chiudi lo schermo"},
 	{"Record", "Registra"},
 	{"Stop recording", "Ferma la registrazione"},

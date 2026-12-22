@@ -37,6 +37,7 @@ struct SdlViewer : Viewer {
 	}
 	void close() override { on = false; keys = 0; touch = NO_TOUCH; }
 	void top(bool y) override { SDL_SetWindowAlwaysOnTop(w, y); }
+	void title(const std::string &s) override { SDL_SetWindowTitle(w, s.c_str()); }
 	void vsync(bool y) override { SDL_SetRenderVSync(r, y ? 1 : 0); }
 	void point(float x, float y) { int cw, ch; SDL_GetWindowSize(w, &cw, &ch); touch = touch_at(x, y, cw, ch, f.W, f.H, touch != NO_TOUCH); }
 	void event(const SDL_Event &e) override
