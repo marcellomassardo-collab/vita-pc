@@ -14,6 +14,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <thread>
 #pragma comment(lib, "d3d11")
 #pragma comment(lib, "dxgi")
@@ -30,6 +31,7 @@ struct Video {
 	int SW = 0, SH = 0; // as it is drawn (a PSP picture at its real size)
 	bool rtx, vsync;
 	Halver halver;
+	std::unique_ptr<Shrinker> shrinker;
 	Mark mark; // (the emulators' rectangle, or none)
 	ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx; ComPtr<ID3D11VideoDevice> vdev; ComPtr<ID3D11VideoContext1> vctx; ComPtr<IDXGIFactory6> fac;
 	ComPtr<IDXGISwapChain3> sc; ComPtr<ID3D11VideoProcessorEnumerator> en; ComPtr<ID3D11VideoProcessor> vp; ComPtr<ID3D11Texture2D> tex, up; ComPtr<ID3D11VideoProcessorInputView> iv;
@@ -125,7 +127,7 @@ struct Video {
 		black.RGBA.A = 1;
 		vctx->VideoProcessorSetOutputBackgroundColor(vp.Get(), FALSE, &black);
 		const RECT src = mark.on() ? RECT{mark.x, mark.y, mark.x + mark.w, mark.y + mark.h} : RECT{0, 0, SW, SH};
-		const double ph = src.bottom - src.top, pw = mark.on() ? ph * mark.shape() : src.right - src.left; // (drawn with the shape it is meant to have)
+		const double ph = src.bottom - src.top, pw = mark.on() ? ph * mark.shape() : ph * W / H; // (drawn with the shape it is meant to have)
 		double s = std::min(cw / pw, ch / ph);
 		LONG w = std::lround(pw * s), h = std::lround(ph * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
 		RECT dst = {x, y, x + w, y + h}, all = {0, 0, (LONG)cw, (LONG)ch};
@@ -170,8 +172,13 @@ struct Video {
 		const Mark k = read_mark(p, W, H);
 		if (k != mark) { mark = k; if (k.on() && SW != W && !source(W, H)) return false; if (!size()) return false; }
 		bool two = !k.on() && halver.doubled(p, W, H); // (a marked picture is already 1:1)
-		if (two != (SW != W)) { if (!source(two ? W / 2 : W, two ? H / 2 : H) || !size()) return false; }
+		int w = two ? W / 2 : W, h = two ? H / 2 : H, gw = 0, gh = 0;
+		if (rtx && !shrinker) shrinker.reset(new Shrinker(W, H));
+		bool drawn_small = !k.on() && !two && rtx && shrinker->find(p, gw, gh); // (super resolution starts from the pixels the game drew)
+		if (drawn_small) { w = gw; h = gh; }
+		if (w != SW || h != SH) { if (!source(w, h) || !size()) return false; }
 		if (two) p = halver.halve(p, W, H);
+		if (drawn_small) p = shrinker->shrink(p, w, h);
 		D3D11_MAPPED_SUBRESOURCE m;
 		CK(ctx->Map(up.Get(), 0, D3D11_MAP_WRITE, 0, &m));
 		studio((BYTE *)m.pData, m.RowPitch, p, SW, SH);

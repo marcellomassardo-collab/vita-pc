@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -42,6 +43,24 @@ private:
 	bool is = false;
 	int votes = 0;
 	std::vector<uint8_t> half;
+};
+
+// Many games draw smaller than the screen (720x408, 720x448...) and enlarge the picture themselves, in a straight line
+// between two pixels. That can be undone: the size is recognised (once a second, on some rows and columns) and the
+// picture the game really drew comes back, so an enlargement starts from its true pixels and not from blurred ones.
+class Shrinker {
+public:
+	Shrinker(int W, int H);
+	~Shrinker();
+	bool find(const uint8_t *p, int &w, int &h); // the size it was drawn at (even numbers); false = the screen's own
+	const uint8_t *shrink(const uint8_t *p, int w, int h);
+private:
+	struct Axis;
+	const int W, H;
+	std::unique_ptr<Axis> x, y;
+	int skip = 0, nw = 0, nh = 0, seen_w = 0, seen_h = 0, votes = 0;
+	std::vector<uint8_t> out;
+	std::vector<float> mid;
 };
 
 // While the window is open the emulators (Saturn, PS1, Flycast) send their picture 1:1, and say in row 0 where it is

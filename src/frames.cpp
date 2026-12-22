@@ -2,6 +2,7 @@
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -92,6 +93,173 @@ const uint8_t *Halver::halve(const uint8_t *p, int W, int H)
 			o[x + k] = (uint8_t)((a[2 * x + k] + a[2 * x + 2 + k] + b[2 * x + k] + b[2 * x + 2 + k] + 2) >> 2);
 	}
 	return half.data();
+}
+
+// One direction of the picture: for each size m, the enlargement E (N x m, two weights a row) and what undoes it,
+// (E'E)^-1 E'. E'E has three diagonals, so it is solved directly and no large matrix is kept.
+struct Shrinker::Axis {
+	struct Size {
+		int m;
+		std::vector<int> k;   // N: the first of the two pixels
+		std::vector<float> f; // N: the weight of the second
+		std::vector<float> d, e, l; // the factors of E'E: diagonal, beside it, and their ratio
+	};
+	int N;
+	std::vector<Size> sizes;
+	Axis(int n, std::initializer_list<int> ms) : N(n)
+	{
+		for (int m : ms) {
+			Size s;
+			s.m = m; s.k.resize(n); s.f.resize(n);
+			std::vector<double> a(m, 0), b(m, 0);
+			for (int i = 0; i < n; i++) {
+				double t = std::clamp((i + .5) * m / n - .5, 0., m - 1.);
+				int k = std::min((int)t, m - 2);
+				double f = t - k;
+				s.k[i] = k; s.f[i] = (float)f;
+				a[k] += (1 - f) * (1 - f); a[k + 1] += f * f; b[k] += f * (1 - f);
+			}
+			s.d.resize(m); s.e.resize(m); s.l.resize(m);
+			double d = a[0], l = 0;
+			for (int j = 0; j < m; j++) {
+				if (j) { l = b[j - 1] / d; d = a[j] - l * b[j - 1]; }
+				s.d[j] = (float)(1 / d); s.l[j] = (float)l; s.e[j] = (float)(b[j] / d);
+			}
+			sizes.push_back(std::move(s));
+		}
+	}
+	const Size *of(int m) const { for (auto &s : sizes) if (s.m == m) return &s; return nullptr; }
+	static void undo(const Size &s, const float *in, int n, float *o)
+	{
+		std::fill(o, o + s.m, 0.f);
+		for (int i = 0; i < n; i++) { int k = s.k[i]; float v = in[i] * s.f[i]; o[k] += in[i] - v; o[k + 1] += v; }
+		for (int j = 1; j < s.m; j++) o[j] -= s.l[j] * o[j - 1];
+		o[s.m - 1] *= s.d[s.m - 1];
+		for (int j = s.m - 2; j >= 0; j--) o[j] = o[j] * s.d[j] - s.e[j] * o[j + 1];
+	}
+	// How badly the enlargement of each size explains these lines (n of them, N long); false when they say nothing.
+	bool errors(const std::vector<float> &lines, int n, std::vector<double> &e) const
+	{
+		double detail = 0;
+		for (int r = 0; r < n; r++) for (int i = 2; i < N; i++) detail += std::fabs(lines[r * N + i] - 2 * lines[r * N + i - 1] + lines[r * N + i - 2]);
+		detail /= (double)n * N;
+		if (detail < .5) return false; // (a dark or empty picture)
+		std::vector<float> o(N);
+		e.clear();
+		for (auto &s : sizes) {
+			double sum = 0;
+			for (int r = 0; r < n; r++) {
+				const float *a = &lines[r * N];
+				undo(s, a, N, o.data());
+				for (int i = 0; i < N; i++) { float v = o[s.k[i]] * (1 - s.f[i]) + o[s.k[i] + 1] * s.f[i] - a[i]; sum += v * v; }
+			}
+			e.push_back(std::sqrt(sum / ((double)n * N)) / detail);
+		}
+		return true;
+	}
+};
+
+// What games draw at. A size is believed when one direction shows it plainly and the other does not deny it (the game's
+// own effects can hide it in one). The last size of each direction is there to compare: almost every picture fits it.
+static const int DRAWN[][2] = {{640, 362}, {640, 368}, {720, 408}, {720, 448}, {768, 448}, {768, 480}, {800, 448}, {800, 480}};
+
+Shrinker::Shrinker(int w, int h) : W(w), H(h)
+{
+	if (w != 960 || h != 544) return;
+	x.reset(new Axis(960, {640, 720, 768, 800, 864}));
+	y.reset(new Axis(544, {362, 368, 408, 448, 480, 496}));
+}
+Shrinker::~Shrinker() = default;
+
+bool Shrinker::find(const uint8_t *p, int &w, int &h)
+{
+	if (!x) return false;
+	if (--skip <= 0) {
+		skip = votes ? 10 : 30;
+		const int R = 40;
+		std::vector<float> a((size_t)R * W), b((size_t)R * H);
+		for (int r = 0; r < R; r++) {
+			const uint8_t *q = p + (size_t)(r * H / R + 5) * W;
+			for (int i = 0; i < W; i++) a[(size_t)r * W + i] = q[i];
+			const uint8_t *c = p + r * W / R + 7;
+			for (int i = 0; i < H; i++) b[(size_t)r * H + i] = c[(size_t)i * W];
+		}
+		std::vector<double> ex, ey;
+		if (x->errors(a, R, ex) && y->errors(b, R, ey)) {
+			int bw = 0, bh = 0;
+			double least = 1e9;
+			for (auto &d : DRAWN) {
+				double u = ex[x->of(d[0]) - x->sizes.data()], v = ey[y->of(d[1]) - y->sizes.data()], u0 = ex.back(), v0 = ey.back();
+				bool plain = (u < .16 && u < u0 * .7) || (v < .16 && v < v0 * .7), fits = u < .24 && v < .24 && u < u0 * 1.4 && v < v0 * 1.4;
+				if (plain && fits && u + v < least) { least = u + v; bw = d[0]; bh = d[1]; }
+			}
+			const int patience = nw ? 12 : 3; // (one odd scene is no reason to leave a size already found)
+			if (bw == nw && bh == nh) votes = 0;
+			else if (votes && bw == seen_w && bh == seen_h) { if (++votes >= patience) { nw = bw; nh = bh; votes = 0; } }
+			else { seen_w = bw; seen_h = bh; votes = 1; }
+		}
+	}
+	w = nw; h = nh;
+	return nw > 0;
+}
+
+const uint8_t *Shrinker::shrink(const uint8_t *p, int w, int h)
+{
+	const Axis::Size &sx = *x->of(w), &sy = *y->of(h);
+	out.resize((size_t)w * h * 3 / 2);
+	mid.assign((size_t)(h + 1) * W, 0.f);
+	// down the columns, a whole row at a time
+	for (int i = 0; i < H; i++) {
+		const uint8_t *a = p + (size_t)i * W;
+		float *o = &mid[(size_t)sy.k[i] * W], *n = o + W;
+		const float f = sy.f[i], g = 1 - f;
+		for (int j = 0; j < W; j++) { float v = a[j]; o[j] += v * g; n[j] += v * f; }
+	}
+	for (int j = 1; j < h; j++) { float *o = &mid[(size_t)j * W], *n = o - W; const float l = sy.l[j]; for (int i = 0; i < W; i++) o[i] -= l * n[i]; }
+	for (int j = h - 1; j >= 0; j--) {
+		float *o = &mid[(size_t)j * W], *n = o + W;
+		const float d = sy.d[j], e = j < h - 1 ? sy.e[j] : 0;
+		for (int i = 0; i < W; i++) o[i] = o[i] * d - e * n[i];
+	}
+	// along the rows, eight rows at a time (each step waits for the one before it, but the rows do not)
+	const int R = 8;
+	std::vector<float> l((size_t)w * R);
+	for (int j = 0; j < h; j += R) {
+		std::fill(l.begin(), l.end(), 0.f);
+		const float *in[R];
+		for (int r = 0; r < R; r++) in[r] = &mid[(size_t)std::min(j + r, h) * W]; // (row h is spare)
+		for (int i = 0; i < W; i++) {
+			float *o = &l[(size_t)sx.k[i] * R], t[R];
+			const float f = sx.f[i];
+			for (int r = 0; r < R; r++) t[r] = in[r][i];
+			for (int r = 0; r < R; r++) { float v = t[r] * f; o[r] += t[r] - v; o[r + R] += v; }
+		}
+		for (int i = 1; i < w; i++) { float *o = &l[(size_t)i * R]; const float g = sx.l[i]; for (int r = 0; r < R; r++) o[r] -= g * o[r - R]; }
+		for (int r = 0; r < R; r++) l[(size_t)(w - 1) * R + r] *= sx.d[w - 1];
+		for (int i = w - 2; i >= 0; i--) { float *o = &l[(size_t)i * R]; const float d = sx.d[i], e = sx.e[i]; for (int r = 0; r < R; r++) o[r] = o[r] * d - e * o[r + R]; }
+		for (int r = 0; r < R && j + r < h; r++) {
+			uint8_t *o = &out[(size_t)(j + r) * w];
+			for (int i = 0; i < w; i++) o[i] = (uint8_t)(int)std::min(std::max(l[(size_t)i * R + r] + .5f, 0.f), 255.f);
+		}
+	}
+	// colour has a quarter of the samples: brought to the new size, nothing to undo
+	const uint8_t *c = p + (size_t)W * H;
+	const int CW = W / 2, CH = H / 2, cw = w / 2, chh = h / 2;
+	for (int j = 0; j < chh; j++) {
+		float ty = std::clamp((j + .5f) * CH / chh - .5f, 0.f, CH - 1.f);
+		int y0 = std::min((int)ty, CH - 2), fy = (int)((ty - y0) * 64);
+		const uint8_t *a = c + (size_t)y0 * W, *b = a + W;
+		uint8_t *o = &out[(size_t)w * h + (size_t)j * w];
+		for (int i = 0; i < cw; i++) {
+			float tx = std::clamp((i + .5f) * CW / cw - .5f, 0.f, CW - 1.f);
+			int x0 = std::min((int)tx, CW - 2), fx = (int)((tx - x0) * 64);
+			for (int k = 0; k < 2; k++) {
+				int q = 2 * x0 + k;
+				o[2 * i + k] = (uint8_t)(((a[q] * (64 - fx) + a[q + 2] * fx) * (64 - fy) + (b[q] * (64 - fx) + b[q + 2] * fx) * fy + 2048) >> 12);
+			}
+		}
+	}
+	return out.data();
 }
 
 // 80 cells of 4 pixels (lit = 1: white before, dark gray now): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits, the sum of the bytes.
