@@ -227,6 +227,11 @@ struct WinViewer : Viewer {
 	~WinViewer() { close(); t.join(); f.wake = nullptr; CloseHandle(arrived); CloseHandle(up); }
 	void close() override { PostMessageW(win, ASK_CLOSE, 0, 0); }
 	void top(bool y) override { PostMessageW(win, SET_TOP, y, 0); }
+	void title(const std::string &t) override
+	{
+		wchar_t b[200];
+		if (win && MultiByteToWideChar(CP_UTF8, 0, t.c_str(), -1, b, 200)) SetWindowTextW(win, b);
+	}
 	void vsync(bool y) override { PostMessageW(win, SET_VSYNC, y, 0); }
 
 	void fullscreen()

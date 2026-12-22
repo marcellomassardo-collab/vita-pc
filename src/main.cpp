@@ -109,7 +109,8 @@ public:
 		view = Viewer::open(*frames, opt);
 		if (!view) { say(tr("The screen window does not open")); frames.reset(); return; }
 		eye = std::make_unique<Eye>(*frames);
-		opened = SDL_GetTicks();
+		opened = moved = SDL_GetTicks();
+		counted = 0; stopped = back = false;
 		controls.window(view.get());
 		sound.volume(level());
 		if (level()) sound.open();
@@ -141,7 +142,8 @@ public:
 				if (n == RECORD) record();
 				if (n == PHOTO_AND_CLOSE) { photo(); view->close(); }
 			}
-			if (eye->state < 0 && view->alive()) { say(tr("The camera does not open: is another program using it?")); view->close(); }
+			keep_going();
+			if (eye && eye->state < 0 && !stopped && view->alive()) { say(tr("The camera does not open: is another program using it?")); view->close(); }
 			else if (!frames->count && view->alive() && SDL_GetTicks() - opened > 12000) { say(tr("No picture from the Vita: press Restart and try again")); view->close(); }
 			if (view->alive() && !marking && SDL_GetTicks() - marked > 2000) { // the emulators see the window is open, and send their picture 1:1
 				marked = SDL_GetTicks();
@@ -152,6 +154,43 @@ public:
 			if (!view->alive()) close_screen();
 		}
 		if (relight && !busy) { relight = false; job([this] { light_up(); }); }
+	}
+	// The pictures stopped (the Vita restarted, slept or lost its cable): the window waits for them and takes them up again.
+	void keep_going()
+	{
+		const uint64_t now = SDL_GetTicks();
+		if (frames->count != counted) {
+			counted = frames->count; moved = now;
+			if (stopped) {
+				stopped = false;
+				view->title("Vita Screen");
+				say(tr("The picture is back"));
+				SDL_Log("the picture is back");
+				if (level()) { sound.close(); sound.open(); }
+				dim = dark.exchange(false); // (a Vita that restarted has its screen on)
+			}
+		}
+		if (dim && !busy) { dim = false; job([=] { if (line.cmd("panel off").find("Unknown") == std::string::npos) dark = true; }); }
+		if (!counted || !view->alive()) return;
+		if (!stopped && now - moved > 4000) {
+			stopped = true; back = false; tried = 0;
+			eye.reset();
+			view->title(tr("Vita Screen - waiting for the Vita"));
+			say(tr("The picture stopped: waiting for the Vita"));
+			SDL_Log("the picture stopped");
+		}
+		if (!stopped) return;
+		if (eye && (eye->state < 0 || now - reopened > 12000)) eye.reset();
+		if (eye) return;
+		if (back.exchange(false)) { eye = std::make_unique<Eye>(*frames); reopened = now; return; }
+		if (busy || (tried && now - tried < 3000)) return;
+		tried = now;
+		job([=] {
+			if (Camera::present()) { back = true; return; }
+			if (SDL_GetTicks() - asked_video < 15000 || Port::find().empty()) return; // (the camera takes seconds to appear)
+			try { line.cmd("usb video"); asked_video = SDL_GetTicks(); } catch (std::exception &) {}
+			line.close();
+		});
 	}
 	void photo()
 	{
@@ -289,7 +328,10 @@ private:
 	std::atomic<bool> wanted{false}, dark{false};
 	std::atomic<Then> then{NOTHING};
 	bool relight = false, done = false;
-	uint64_t opened = 0;
+	uint64_t opened = 0, counted = 0, moved = 0, tried = 0, reopened = 0;
+	std::atomic<uint64_t> asked_video{0};
+	std::atomic<bool> back{false};
+	bool stopped = false, dim = false;
 	int size = 0, volume = 100;
 	bool mute = true, two = false; // (it starts silent)
 	char to[460] = "ux0:data/from_pc", from[460] = "ux0:picture/SCREENSHOT";
