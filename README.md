@@ -14,7 +14,7 @@ The packages in the [latest release](https://github.com/marcellomassardo-collab/
 - **Mac** (Intel and Apple silicon): open the dmg and drag Vita to Applications. Apple has not signed it: if the Mac refuses to
   open it, allow it in System Settings, Privacy & Security, Open Anyway.
 
-One program, nothing to install. It speaks Italian on an Italian system and English everywhere else.
+One program, nothing to install. It speaks English; `--lang=it` for Italian.
 
 | | Picture and sound | Buttons and files | RTX sharpness and HDR | State |
 |---|---|---|---|---|

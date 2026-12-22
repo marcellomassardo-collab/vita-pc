@@ -30,8 +30,8 @@
 #pragma comment(lib, "user32.lib")
 
 // the icon by the clock while it runs: its menu stops it, a balloon says why it stopped
-static bool italian_ui() { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN; }
-static const wchar_t *TR(const wchar_t *en, const wchar_t *it) { return italian_ui() ? it : en; }
+static bool italian; // (--lang=it; English otherwise)
+static const wchar_t *TR(const wchar_t *en, const wchar_t *it) { return italian ? it : en; }
 struct Tray {
 	HWND w = nullptr; NOTIFYICONDATAW nid = {};
 	std::thread t; HANDLE stop = nullptr; HANDLE ready = nullptr;
@@ -264,6 +264,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
 		stop_it |= a == "--stop";
+		if (a == "--lang=it") italian = true;
 		look_only |= a == "--list" || a == "--paths" || a == "--leave" || a == "--join";
 	}
 	if (stop_it || (other && !look_only)) { SetEvent(stop); return 0; }
@@ -354,7 +355,7 @@ int main(int argc, char **argv)
 		try { Vita v; v.command("panel on"); sent = true; printf("launch: %s\n", v.command("launch VSCR00001").c_str()); }
 		catch (std::exception &e) {
 			printf("vitacompanion: %s\n", e.what());
-			if (!sent) { tray.balloon(TR(L"The Vita does not answer: is it on the cable, with vitacompanion?", L"La Vita non risponde: è sul cavo, con vitacompanion attivo?")); return 1; }
+			if (!sent) { tray.balloon(TR(L"The Vita does not answer: is it on the cable, with vitacompanion?", L"La Vita non risponde: Ã¨ sul cavo, con vitacompanion attivo?")); return 1; }
 		}
 		std::this_thread::sleep_for(std::chrono::seconds(2));
 		look(20);
@@ -362,7 +363,7 @@ int main(int argc, char **argv)
 	if (!alive) {
 		printf("the Vita app did not answer\n");
 		tray.balloon(TR(L"The Second Screen app on the Vita did not answer. Close a Vita viewer, if one is open, and try again.",
-		                L"L'app Second Screen sulla Vita non ha risposto. Chiudi il visore della Vita, se è aperto, e riprova."));
+		                L"L'app Second Screen sulla Vita non ha risposto. Chiudi il visore della Vita, se Ã¨ aperto, e riprova."));
 		return 1;
 	}
 	tray.tip(TR(L"Vita Second Screen: on (click to stop it)", L"Vita Second Screen: acceso (clic per spegnerlo)"));
@@ -476,6 +477,6 @@ int main(int argc, char **argv)
 	run = false;
 	reader.join();
 	line.close();
-	if (gone) tray.balloon(TR(L"The Vita stopped answering (app closed or cable out): second screen off.", L"La Vita non risponde più (app chiusa o cavo staccato): secondo schermo spento."));
+	if (gone) tray.balloon(TR(L"The Vita stopped answering (app closed or cable out): second screen off.", L"La Vita non risponde piÃ¹ (app chiusa o cavo staccato): secondo schermo spento."));
 	return 0;
 }
