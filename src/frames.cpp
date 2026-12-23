@@ -161,13 +161,14 @@ struct Shrinker::Axis {
 
 // What games draw at. A size is believed when one direction shows it plainly and the other does not deny it (the game's
 // own effects can hide it in one). The last size of each direction is there to compare: almost every picture fits it.
-static const int DRAWN[][2] = {{640, 362}, {640, 368}, {720, 408}, {720, 448}, {768, 448}, {768, 480}, {800, 448}, {800, 480}};
+static const int DRAWN[][2] = {{640, 352}, {640, 362}, {640, 368}, {640, 384}, {672, 384}, {704, 384}, {704, 400}, {704, 448},
+	{720, 408}, {720, 448}, {736, 416}, {768, 448}, {768, 480}, {800, 448}, {800, 480}};
 
 Shrinker::Shrinker(int w, int h) : W(w), H(h)
 {
 	if (w != 960 || h != 544) return;
-	x.reset(new Axis(960, {640, 720, 768, 800, 864}));
-	y.reset(new Axis(544, {362, 368, 408, 448, 480, 496}));
+	x.reset(new Axis(960, {640, 672, 704, 720, 736, 768, 800, 864}));
+	y.reset(new Axis(544, {352, 362, 368, 384, 400, 408, 416, 448, 480, 496}));
 }
 Shrinker::~Shrinker() = default;
 
