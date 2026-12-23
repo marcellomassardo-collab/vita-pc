@@ -95,6 +95,33 @@ const uint8_t *Halver::halve(const uint8_t *p, int W, int H)
 	return half.data();
 }
 
+const uint8_t *Enlarger::enlarge(const uint8_t *p, int W, int H, int x, int y, int w, int h)
+{
+	const int ow = width(w), oh = height(h);
+	out.resize((size_t)ow * oh * 3 / 2);
+	at.resize(ow); part.resize(ow);
+	// one plane with n values a pixel, from the rectangle x y w h (in its own pixels) to dw x dh
+	auto plane = [&](const uint8_t *s, int n, float x, float y, float w, float h, uint8_t *o, int dw, int dh) {
+		const int x1 = (int)std::ceil(x + w) - 1, y1 = (int)std::ceil(y + h) - 1, xa = (int)x, ya = (int)y;
+		for (int i = 0; i < dw; i++) {
+			float t = std::clamp(x + (i + .5f) * w / dw - .5f, (float)xa, (float)x1);
+			at[i] = std::max(std::min((int)t, x1 - 1), xa); part[i] = (int)((t - at[i]) * 64 + .5f);
+		}
+		for (int j = 0; j < dh; j++, o += dw * n) {
+			float t = std::clamp(y + (j + .5f) * h / dh - .5f, (float)ya, (float)y1);
+			const int k = std::max(std::min((int)t, y1 - 1), ya), f = (int)((t - k) * 64 + .5f);
+			const uint8_t *a = s + (size_t)k * W, *b = a + W;
+			for (int i = 0; i < dw; i++) for (int c = 0; c < n; c++) {
+				const int q = at[i] * n + c, g = part[i];
+				o[i * n + c] = (uint8_t)(((a[q] * (64 - g) + a[q + n] * g) * (64 - f) + (b[q] * (64 - g) + b[q + n] * g) * f + 2048) >> 12);
+			}
+		}
+	};
+	plane(p, 1, (float)x, (float)y, (float)w, (float)h, out.data(), ow, oh);
+	plane(p + (size_t)W * H, 2, x / 2.f, y / 2.f, w / 2.f, h / 2.f, out.data() + (size_t)ow * oh, ow / 2, oh / 2);
+	return out.data();
+}
+
 // One direction of the picture: for each size m, the enlargement E (N x m, two weights a row) and what undoes it,
 // (E'E)^-1 E'. E'E has three diagonals, so it is solved directly and no large matrix is kept.
 struct Shrinker::Axis {
@@ -175,6 +202,7 @@ Shrinker::~Shrinker() = default;
 bool Shrinker::find(const uint8_t *p, int &w, int &h)
 {
 	if (!x) return false;
+	if (arcade(p)) { w = AW; h = AH; return true; }
 	if (--skip <= 0) {
 		skip = votes ? 10 : 30;
 		const int R = 40;
@@ -204,8 +232,60 @@ bool Shrinker::find(const uint8_t *p, int &w, int &h)
 	return nw > 0;
 }
 
+// The Neo Geo collections (Metal Slug 3...) draw the arcade's 304x224 dots over 738x544, from column 111, each two or three
+// pixels wide with nothing in between, and a painted frame at the sides. Super resolution takes such blocks for detail and
+// keeps them. It gets 800x448 instead, about two pixels a dot and blended between dots (under some 360 lines it does nothing).
+static const int AX = 111, ADOTS = 304, AROWS = 224, APIX = 738;
+static int dot(int px) { return (2 * (px - AX) + 1) * ADOTS / (2 * APIX); } // the dot a column shows
+static int dot_row(int py, int H) { return (2 * py + 1) * AROWS / (2 * H); }
+
+bool Shrinker::arcade(const uint8_t *p)
+{
+	int in = 0, out = 0;
+	const int T = 16;
+	for (int r = 3; r + 1 < H; r += 9) { // edges must fall between the dots, never inside one
+		const uint8_t *a = p + (size_t)r * W;
+		const bool same = dot_row(r, H) == dot_row(r + 1, H);
+		for (int i = AX; i + 1 < AX + APIX; i++) {
+			if (abs(a[i] - a[i + 1]) > T) ++(dot(i) == dot(i + 1) ? in : out);
+			if (abs(a[i] - a[i + W]) > T) ++(same ? in : out);
+		}
+	}
+	const bool now = in + out < 150 ? dots : in * 20 < out; // (elsewhere more than half of them would be inside)
+	dots_votes = now != dots ? dots_votes + 1 : 0;
+	if (dots_votes >= (dots ? 12 : 4)) { dots = now; dots_votes = 0; }
+	return dots;
+}
+
 const uint8_t *Shrinker::shrink(const uint8_t *p, int w, int h)
 {
+	if (dots) {
+		out.resize((size_t)w * h * 3 / 2);
+		if (across.empty()) {
+			// where between two pixels, or between the middles of two dots, a new one falls (weights in 1/64)
+			auto between = [](double t, int n, auto pixel) { t = std::clamp(t, 0., n - 1.); int k = std::min((int)t, n - 2); return Mix{pixel(k), pixel(k + 1), (int)std::lround((t - k) * 64)}; };
+			auto itself = [](int k) { return k; };
+			for (int i = 0; i < w; i++) {
+				const double at = (i + .5) * W / w;
+				if (at < AX || at >= AX + APIX) across.push_back(between(at - .5, W, itself));
+				else across.push_back(between((at - AX) * ADOTS / APIX - .5, ADOTS, [](int k) { return AX + (int)((k + .5) * APIX / ADOTS); }));
+			}
+			for (int j = 0; j < h; j++) {
+				down.push_back(between((j + .5) * AROWS / h - .5, AROWS, [this](int k) { return (int)((k + .5) * H / AROWS); }));
+				down_frame.push_back(between((j + .5) * H / h - .5, H, itself));
+			}
+		}
+		for (int j = 0; j < h; j++) {
+			uint8_t *o = &out[(size_t)j * w];
+			for (int i = 0; i < w; i++) {
+				const Mix &m = across[i], &n = m.a < AX || m.a >= AX + APIX ? down_frame[j] : down[j];
+				const uint8_t *a = p + (size_t)n.a * W, *b = p + (size_t)n.b * W;
+				o[i] = (uint8_t)(((a[m.a] * (64 - m.f) + a[m.b] * m.f) * (64 - n.f) + (b[m.a] * (64 - m.f) + b[m.b] * m.f) * n.f + 2048) >> 12);
+			}
+		}
+		colour(p, w, h);
+		return out.data();
+	}
 	const Axis::Size &sx = *x->of(w), &sy = *y->of(h);
 	out.resize((size_t)w * h * 3 / 2);
 	mid.assign((size_t)(h + 1) * W, 0.f);
@@ -243,7 +323,13 @@ const uint8_t *Shrinker::shrink(const uint8_t *p, int w, int h)
 			for (int i = 0; i < w; i++) o[i] = (uint8_t)(int)std::min(std::max(l[(size_t)i * R + r] + .5f, 0.f), 255.f);
 		}
 	}
-	// colour has a quarter of the samples: brought to the new size, nothing to undo
+	colour(p, w, h);
+	return out.data();
+}
+
+// colour has a quarter of the samples: brought to the new size, nothing to undo
+void Shrinker::colour(const uint8_t *p, int w, int h)
+{
 	const uint8_t *c = p + (size_t)W * H;
 	const int CW = W / 2, CH = H / 2, cw = w / 2, chh = h / 2;
 	for (int j = 0; j < chh; j++) {
@@ -260,7 +346,6 @@ const uint8_t *Shrinker::shrink(const uint8_t *p, int w, int h)
 			}
 		}
 	}
-	return out.data();
 }
 
 // 80 cells of 4 pixels (lit = 1: white before, dark gray now): A5 5A, x y w h in 11 bits, shape an:ad in 6 bits, the sum of the bytes.

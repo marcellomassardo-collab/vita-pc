@@ -48,6 +48,21 @@ private:
 // Many games draw smaller than the screen (720x408, 720x448...) and enlarge the picture themselves, in a straight line
 // between two pixels. That can be undone: the size is recognised (once a second, on some rows and columns) and the
 // picture the game really drew comes back, so an enlargement starts from its true pixels and not from blurred ones.
+// Below a certain size super resolution does nothing, without saying so: a small picture (PSP, PlayStation, Saturn) reaches
+// it already two or three times larger, blended.
+class Enlarger {
+public:
+	static constexpr int LEAST_W = 640, LEAST_H = 352; // the smallest picture RTX Video Super Resolution was seen to work on
+	static bool needed(int w, int h) { return w < LEAST_W || h < LEAST_H; }
+	static int width(int w) { return (w * times(w, LEAST_W) + 15) / 16 * 16; }
+	static int height(int h) { return (h * times(h, LEAST_H) + 1) / 2 * 2; }
+	const uint8_t *enlarge(const uint8_t *p, int W, int H, int x, int y, int w, int h); // the rectangle, at width(w) x height(h)
+private:
+	static int times(int n, int least) { return (least + n - 1) / n; }
+	std::vector<uint8_t> out;
+	std::vector<int> at, part;
+};
+
 class Shrinker {
 public:
 	Shrinker(int W, int H);
@@ -56,8 +71,15 @@ public:
 	const uint8_t *shrink(const uint8_t *p, int w, int h);
 private:
 	struct Axis;
+	static constexpr int AW = 800, AH = 448;
+	bool arcade(const uint8_t *p);
+	void colour(const uint8_t *p, int w, int h);
 	const int W, H;
 	std::unique_ptr<Axis> x, y;
+	bool dots = false;
+	int dots_votes = 0;
+	struct Mix { int a, b, f; };
+	std::vector<Mix> across, down, down_frame;
 	int skip = 0, nw = 0, nh = 0, seen_w = 0, seen_h = 0, votes = 0;
 	std::vector<uint8_t> out;
 	std::vector<float> mid;

@@ -79,7 +79,9 @@ On Linux install SDL's [build dependencies](https://wiki.libsdl.org/SDL3/README-
 - `src/main.cpp`: the panel. `src/usb.cpp`: the line to vitacompanion. `src/controls.cpp`: keyboard, mouse and pads.
 - `src/camera_*.cpp`: the picture (DirectShow, Video4Linux, SDL). `src/viewer_win.cpp`: Direct3D 11 with RTX;
   `src/viewer_sdl.cpp`: the other systems. `src/sound.cpp`, `src/recorder.cpp`.
-- PSP pictures arrive as 480x272 doubled by the Vita: the program notices and enlarges the real picture instead.
+- PSP pictures arrive as 480x272 doubled by the Vita: the program notices and starts from the real picture. RTX does nothing
+  under about 640x352, so smaller pictures (PSP, PlayStation, Saturn) reach it blended to two or three times their size.
+- The Neo Geo collections (Metal Slug 3) draw square blocks: the arcade's own 304x224 dots are recovered first.
 - Many Vita games draw smaller than the screen (720x408, 720x448...) and enlarge the picture themselves: with RTX on, the
   program recognises the size, undoes that enlargement and starts from the pixels the game drew.
 

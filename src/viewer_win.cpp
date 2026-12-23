@@ -32,6 +32,8 @@ struct Video {
 	bool rtx, vsync;
 	Halver halver;
 	std::unique_ptr<Shrinker> shrinker;
+	Enlarger enlarger;
+	bool enlarged = false; // (the texture then holds the emulators' rectangle alone)
 	Mark mark; // (the emulators' rectangle, or none)
 	ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx; ComPtr<ID3D11VideoDevice> vdev; ComPtr<ID3D11VideoContext1> vctx; ComPtr<IDXGIFactory6> fac;
 	ComPtr<IDXGISwapChain3> sc; ComPtr<ID3D11VideoProcessorEnumerator> en; ComPtr<ID3D11VideoProcessor> vp; ComPtr<ID3D11Texture2D> tex, up; ComPtr<ID3D11VideoProcessorInputView> iv;
@@ -126,7 +128,7 @@ struct Video {
 		D3D11_VIDEO_COLOR black = {};
 		black.RGBA.A = 1;
 		vctx->VideoProcessorSetOutputBackgroundColor(vp.Get(), FALSE, &black);
-		const RECT src = mark.on() ? RECT{mark.x, mark.y, mark.x + mark.w, mark.y + mark.h} : RECT{0, 0, SW, SH};
+		const RECT src = mark.on() && !enlarged ? RECT{mark.x, mark.y, mark.x + mark.w, mark.y + mark.h} : RECT{0, 0, SW, SH};
 		const double ph = src.bottom - src.top, pw = mark.on() ? ph * mark.shape() : ph * W / H; // (drawn with the shape it is meant to have)
 		double s = std::min(cw / pw, ch / ph);
 		LONG w = std::lround(pw * s), h = std::lround(ph * s), x = ((LONG)cw - w) / 2, y = ((LONG)ch - h) / 2;
@@ -143,7 +145,7 @@ struct Video {
 			struct { UINT v, m, on : 1, res : 31; } b = {4, 3, 1, 0};
 			h2 = vctx->VideoProcessorSetStreamExtension(vp.Get(), 0, &THDR, sizeof b, &b);
 		}
-		SDL_Log("window %ux%u, picture %dx%d%s, super resolution %s, HDR screen %s, RTX HDR %s", cw, ch, SW, SH, mark.on() ? " (the emulator's rectangle)" : "", a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off");
+		SDL_Log("window %ux%u, picture %dx%d%s%s, super resolution %s, HDR screen %s, RTX HDR %s", cw, ch, SW, SH, mark.on() ? " (the emulator's rectangle)" : "", enlarged ? " (enlarged first: too small for super resolution)" : "", a.on && SUCCEEDED(h1) ? "on" : "off", hdr ? "yes" : "no", h2 == S_OK && can ? "on" : "off");
 		return true;
 	}
 	// The Vita sends full range with the BT.601 matrix (as JPEG does); super resolution and RTX HDR are made for video, 16-235 with BT.709: without this blacks are crushed and whites burnt.
@@ -170,15 +172,24 @@ struct Video {
 	bool draw(const BYTE *p)
 	{
 		const Mark k = read_mark(p, W, H);
-		if (k != mark) { mark = k; if (k.on() && SW != W && !source(W, H)) return false; if (!size()) return false; }
+		const bool moved = k != mark;
+		mark = k;
 		bool two = !k.on() && halver.doubled(p, W, H); // (a marked picture is already 1:1)
 		int w = two ? W / 2 : W, h = two ? H / 2 : H, gw = 0, gh = 0;
 		if (rtx && !shrinker) shrinker.reset(new Shrinker(W, H));
 		bool drawn_small = !k.on() && !two && rtx && shrinker->find(p, gw, gh); // (super resolution starts from the pixels the game drew)
 		if (drawn_small) { w = gw; h = gh; }
-		if (w != SW || h != SH) { if (!source(w, h) || !size()) return false; }
+		const int rw = k.on() ? k.w : w, rh = k.on() ? k.h : h;
+		const bool small_one = rtx && Enlarger::needed(rw, rh);
+		const int tw = small_one ? Enlarger::width(rw) : w, th = small_one ? Enlarger::height(rh) : h;
+		if (moved || small_one != enlarged || tw != SW || th != SH) {
+			enlarged = small_one;
+			if ((tw != SW || th != SH) && !source(tw, th)) return false;
+			if (!size()) return false;
+		}
 		if (two) p = halver.halve(p, W, H);
 		if (drawn_small) p = shrinker->shrink(p, w, h);
+		if (small_one) p = k.on() ? enlarger.enlarge(p, W, H, k.x, k.y, k.w, k.h) : enlarger.enlarge(p, w, h, 0, 0, w, h);
 		D3D11_MAPPED_SUBRESOURCE m;
 		CK(ctx->Map(up.Get(), 0, D3D11_MAP_WRITE, 0, &m));
 		studio((BYTE *)m.pData, m.RowPitch, p, SW, SH);
