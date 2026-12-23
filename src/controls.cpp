@@ -2,6 +2,11 @@
 #include "text.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 // l1 and r1 are the console's L and R; l2, r2, l3 and r3 only reach the games that know a pad.
 static const char *NAMES[] = {"up", "down", "left", "right", "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "ps"};
@@ -36,6 +41,18 @@ void Controls::find_pads()
 	if (added) std::stable_sort(pads.begin(), pads.end(), [](SDL_Gamepad *a, SDL_Gamepad *b) { return sony(a) < sony(b); }); // Xbox first
 }
 
+// One of our windows is the one in use. Pads are heard in the background too: a game played on the PC drove the Vita as well.
+static bool in_front()
+{
+#ifdef _WIN32
+	DWORD p = 0;
+	GetWindowThreadProcessId(GetForegroundWindow(), &p);
+	return p == GetCurrentProcessId();
+#else
+	return SDL_GetKeyboardFocus() != nullptr;
+#endif
+}
+
 Controls::Held Controls::read()
 {
 	Held h;
@@ -44,6 +61,7 @@ Controls::Held Controls::read()
 		std::lock_guard<std::mutex> l(mx);
 		if (view && view->alive()) { h.b[0] = view->keys; h.touch = view->touch; }
 	}
+	if (!in_front()) return h;
 	for (size_t i = 0; i < pads.size(); i++) {
 		SDL_Gamepad *g = pads[i];
 		uint32_t b = 0;

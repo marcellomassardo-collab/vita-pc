@@ -60,6 +60,9 @@ the program go to the Vita.
 | Sticks | | both sticks | both sticks |
 | Front touch | mouse (click and drag) | | touchpad |
 
+The pads reach the Vita while one of the program's windows is the one in use: a game played on the PC does not drive
+the Vita too.
+
 In the screen window: F11 full screen, F2 photo, F3 record, Esc closes. With «2 players» the first pad is player 1 and
 the second is player 2 (an Xbox pad comes before a DualSense).
 
