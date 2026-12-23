@@ -11,7 +11,7 @@ The packages in the [latest release](https://github.com/marcellomassardo-collab/
 
 - **Windows**: open `VitaScreen.exe`. If Windows warns about an unknown program: More info, Run anyway.
 - **Linux** (x86-64): make the AppImage executable (`chmod +x`) and open it. Your user must be in the groups `dialout` and `video`.
-- **Mac** (Intel and Apple silicon): open the dmg and drag Vita to Applications. Apple has not signed it: if the Mac refuses to
+- **Mac** (Intel and Apple silicon): open the dmg and drag Vita Screen to Applications. Apple has not signed it: if the Mac refuses to
   open it, allow it in System Settings, Privacy & Security, Open Anyway.
 
 One program, nothing to install. It speaks English; `--lang=it` for Italian.
@@ -23,12 +23,13 @@ One program, nothing to install. It speaks English; `--lang=it` for Italian.
 | Linux | yes | yes | no | it builds; not tried with a Vita yet |
 
 A picture is drawn the moment it arrives, about a millisecond later, with no queue.
+If the Vita restarts or loses its cable, the window waits for it and goes on by itself.
 
 ## On the Vita: two plugins
 
 The Vita needs HENkaku/Enso with taiHEN (tested on 3.65 Enso). Both plugins are in the release:
 
-1. **vitacompanion** ([`usb` branch](https://github.com/marcellomassardo-collab/vitacompanion/tree/usb)):
+1. **vitacompanion** ([`schermo` branch](https://github.com/marcellomassardo-collab/vitacompanion/tree/schermo)):
    `vitacompanion.suprx` under `*main` and `vitacompanion_kernel.skprx` under `*KERNEL` in `ur0:tai/config.txt`.
    Commands, buttons and files over the cable.
 2. **vitastream** ([`serial` branch](https://github.com/marcellomassardo-collab/vitastream/tree/serial)):
@@ -40,7 +41,7 @@ The Vita needs HENkaku/Enso with taiHEN (tested on 3.65 Enso). Both plugins are 
 - **Windows**: unpack and open `VitaScreen.exe`. No drivers.
 - **macOS**: open `VitaScreen.app`; the system asks for the camera and the microphone, which are the Vita. The program is not
   signed by Apple: the first time, right-click it and choose Open.
-- **Linux**: run `./Vita`. Your user must be in the groups `dialout` (or `uucp`) and `video`.
+- **Linux**: run `./VitaScreen`. Your user must be in the groups `dialout` (or `uucp`) and `video`.
 - **ffmpeg** is needed only to record videos.
 
 Photos and videos go to `captures` beside the program on Windows, to `Vita` in your pictures elsewhere. Files dropped on
@@ -79,6 +80,8 @@ On Linux install SDL's [build dependencies](https://wiki.libsdl.org/SDL3/README-
 - `src/camera_*.cpp`: the picture (DirectShow, Video4Linux, SDL). `src/viewer_win.cpp`: Direct3D 11 with RTX;
   `src/viewer_sdl.cpp`: the other systems. `src/sound.cpp`, `src/recorder.cpp`.
 - PSP pictures arrive as 480x272 doubled by the Vita: the program notices and enlarges the real picture instead.
+- Many Vita games draw smaller than the screen (720x408, 720x448...) and enlarge the picture themselves: with RTX on, the
+  program recognises the size, undoes that enlargement and starts from the pixels the game drew.
 
 The earlier Python version is in the tag `v1.1.1`.
 
