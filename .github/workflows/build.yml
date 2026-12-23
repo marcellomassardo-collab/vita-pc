@@ -1,6 +1,9 @@
 name: build
 on:
   push:
+    # (no tags: a release is a commit already built on its branch, and three Mac jobs at once waited in vain for a machine)
+    branches: ['**']
+    paths-ignore: ['**.md']
   pull_request:
   workflow_dispatch:
 permissions:
