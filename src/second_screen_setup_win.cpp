@@ -268,6 +268,21 @@ static bool exists(Vita &v, const std::string &path)
 	return false;
 }
 
+// A plugin's file is replaced only once the new one is whole on the Vita: with the cable pulled out in the middle the old one
+// stays in its place. The plugin found the first time is the copy that is kept (.bak_secondscreen): a second install doesn't write over it
+static void replace_plugin(Vita &v, const std::string &local, const std::string &where)
+{
+	const std::string bak = where + ".bak_secondscreen", fresh = where + ".new", out = where + ".old";
+	if (exists(v, fresh)) v.remove(fresh);
+	v.put(local, fresh);
+	if (exists(v, out)) v.remove(out);
+	const bool old = exists(v, where), first = old && !exists(v, bak);
+	if (old) v.rename(where, first ? bak : out);
+	try { v.rename(fresh, where); }
+	catch (...) { if (old) v.rename(first ? bak : out, where); throw; }
+	if (old && !first) v.remove(out);
+}
+
 static void install_vita(const fs::path &dir)
 {
 	std::unique_ptr<Vita> v;
@@ -319,10 +334,7 @@ static void install_vita(const fs::path &dir)
 				if (l.size() >= strlen(file) && !_stricmp(l.c_str() + l.size() - strlen(file), file)) where = l;
 			}
 			if (where.empty()) { say(T(L"Vita: ", L"Vita: ") + wide(file) + T(L" is not in taiHEN's config.txt: not changed.", L" non è nel config.txt di taiHEN: non toccato.")); continue; }
-			const std::string bak = where + ".bak_secondscreen";
-			if (exists(*v, bak)) v->remove(bak);
-			if (exists(*v, where)) v->rename(where, bak);
-			v->put(narrow((dir / "vita" / "tai" / file).wstring()), where);
+			replace_plugin(*v, narrow((dir / "vita" / "tai" / file).wstring()), where);
 			say(L"Vita: " + wide(where) + T(L" updated (the old one: .bak_secondscreen)", L" aggiornato (il vecchio: .bak_secondscreen)"));
 			done++;
 		}

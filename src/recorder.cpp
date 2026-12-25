@@ -109,11 +109,23 @@ bool Recorder::run(Frames &f, Sound &s, const std::string &file)
 	std::ofstream wav;
 	std::atomic<bool> rolling{false};
 	uint32_t bytes = 0;
+	std::atomic<uint64_t> t0{0};
 	bool sound = s.open();
 	if (sound) {
 		wav.open(fs::u8path(audio), std::ios::binary);
 		wav_header(wav, 0);
-		s.tap([&](const int16_t *q, size_t n) { if (rolling) { wav.write((const char *)q, n * 2); bytes += (uint32_t)n * 2; } });
+		s.tap([&](const int16_t *q, size_t n) {
+			if (!rolling) return;
+			// the sound can stop for a while (the Vita restarts): silence in its place, or what follows would come too early
+			const uint64_t due = (SDL_GetTicksNS() - t0) / 1000 * Sound::RATE / 1000000 * 4, have = bytes + (uint64_t)n * 2;
+			if (due > have + Sound::RATE) { // (a quarter of a second)
+				const std::vector<char> quiet((size_t)(due - have), 0);
+				wav.write(quiet.data(), quiet.size());
+				bytes += (uint32_t)quiet.size();
+			}
+			wav.write((const char *)q, n * 2);
+			bytes += (uint32_t)n * 2;
+		});
 	}
 	std::vector<uint8_t> b;
 	uint64_t seen = f.count;
@@ -121,6 +133,7 @@ bool Recorder::run(Frames &f, Sound &s, const std::string &file)
 	int n = 0;
 	while (on && good) {
 		if (!f.copy(seen, b, 500)) continue;
+		if (!rolling) t0 = SDL_GetTicksNS();
 		rolling = true; // (the sound starts with the first picture)
 		for (size_t k = 0; k < b.size();) {
 			size_t g = SDL_WriteIO(in, b.data() + k, b.size() - k);

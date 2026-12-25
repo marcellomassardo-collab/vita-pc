@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,6 +39,8 @@ struct Tray {
 	static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 	{
 		Tray *me = (Tray *)GetWindowLongPtrW(h, GWLP_USERDATA);
+		static const UINT BAR = RegisterWindowMessageW(L"TaskbarCreated"); // (Explorer started again: the icon must be put back)
+		if (m == BAR && me) { me->nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE; Shell_NotifyIconW(NIM_ADD, &me->nid); return 0; }
 		if (m == WM_APP + 1 && me && (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU)) {
 			HMENU mn = CreatePopupMenu();
 			AppendMenuW(mn, MF_STRING, 1, TR(L"Stop the second screen", L"Spegni il secondo schermo"));
@@ -131,7 +134,7 @@ struct SerialLine {
 };
 
 // ---- monitors
-struct Mon { Com<IDXGIOutput1> out; Com<IDXGIAdapter1> ad; RECT r; std::wstring name; };
+struct Mon { Com<IDXGIOutput1> out; Com<IDXGIAdapter1> ad; RECT r; std::wstring name, dev; };
 static std::vector<Mon *> monitors()
 {
 	std::vector<Mon *> v;
@@ -147,7 +150,7 @@ static std::vector<Mon *> monitors()
 			Mon *m = new Mon;
 			out->QueryInterface(__uuidof(IDXGIOutput1), (void **)&m->out);
 			m->ad.p = ad.p; ad.p->AddRef();
-			m->r = d.DesktopCoordinates; m->name = d.DeviceName;
+			m->r = d.DesktopCoordinates; m->name = m->dev = d.DeviceName;
 			MONITORINFOEXW mi = {}; mi.cbSize = sizeof mi;
 			if (GetMonitorInfoW(d.Monitor, &mi)) m->name = mi.szDevice;
 			DISPLAY_DEVICEW dd = {}; dd.cb = sizeof dd;
@@ -156,6 +159,15 @@ static std::vector<Mon *> monitors()
 		}
 	}
 	return v;
+}
+
+// where a monitor is now and how large (it can be moved, or change size, while it is shown)
+static bool where(const std::wstring &dev, RECT &r)
+{
+	DEVMODEW m = {}; m.dmSize = sizeof m;
+	if (!EnumDisplaySettingsExW(dev.c_str(), ENUM_CURRENT_SETTINGS, &m, 0) || !m.dmPelsWidth || !m.dmPelsHeight) return false;
+	r = {m.dmPosition.x, m.dmPosition.y, m.dmPosition.x + (LONG)m.dmPelsWidth, m.dmPosition.y + (LONG)m.dmPelsHeight};
+	return true;
 }
 
 // ---- JPEG through Windows' own codec
@@ -317,11 +329,19 @@ int main(int argc, char **argv)
 			if ((a.right - a.left) * (a.bottom - a.top) < (b.right - b.left) * (b.bottom - b.top)) want = (int)i;
 		}
 	}
-	Mon &M = *mons[want];
-	const int MW = M.r.right - M.r.left, MH = M.r.bottom - M.r.top;
-	const double s = std::min((double)VW / MW, (double)VH / MH);
-	const int OW = std::min(VW, (int)std::lround(MW * s)) & ~1, OH = std::min(VH, (int)std::lround(MH * s)) & ~1;
-	wprintf(L"showing monitor %d (%dx%d) as %dx%d on the Vita\n", want, MW, MH, OW, OH);
+	Mon *M = mons[want];
+	struct Shape { // the monitor and its picture on the Vita
+		RECT r; int MW, MH, OW, OH;
+		explicit Shape(const RECT &a) : r(a), MW(a.right - a.left), MH(a.bottom - a.top)
+		{
+			const double s = std::min((double)VW / MW, (double)VH / MH);
+			OW = std::max(2, std::min(VW, (int)std::lround(MW * s)) & ~1); OH = std::max(2, std::min(VH, (int)std::lround(MH * s)) & ~1);
+		}
+	};
+	Shape now_shown(M->r);
+	std::mutex shape_lock; // (the reader's thread turns touches into places on the monitor)
+	auto shape = [&] { std::lock_guard<std::mutex> l(shape_lock); return now_shown; };
+	wprintf(L"showing monitor %d (%dx%d) as %dx%d on the Vita\n", want, now_shown.MW, now_shown.MH, now_shown.OW, now_shown.OH);
 
 	// the Vita app (already open: it holds the line and vitacompanion is busy), then the line for the pictures
 	SerialLine line;
@@ -387,53 +407,88 @@ int main(int argc, char **argv)
 				if (m.magic != MAGIC_INPUT) { at++; continue; }
 				at += sizeof m;
 				shown = m.frames_ok;
+				const Shape S = shape();
 				// touch 1920x1088 -> the picture on the Vita -> the monitor
-				const double tx = m.x / 2.0 - (VW - OW) / 2.0, ty = m.y / 2.0 - (VH - OH) / 2.0;
-				const int mx = std::clamp((int)std::lround(tx * MW / OW), 0, MW - 1), my = std::clamp((int)std::lround(ty * MH / OH), 0, MH - 1);
-				if (m.down && !last.down) mouse(M.r, mx, my, MOUSEEVENTF_LEFTDOWN);
-				else if (m.down) mouse(M.r, mx, my, 0);
-				else if (last.down) { POINT p; GetCursorPos(&p); mouse(M.r, p.x - M.r.left, p.y - M.r.top, MOUSEEVENTF_LEFTUP); }
+				const double tx = m.x / 2.0 - (VW - S.OW) / 2.0, ty = m.y / 2.0 - (VH - S.OH) / 2.0;
+				const int mx = std::clamp((int)std::lround(tx * S.MW / S.OW), 0, S.MW - 1), my = std::clamp((int)std::lround(ty * S.MH / S.OH), 0, S.MH - 1);
+				if (m.down && !last.down) mouse(S.r, mx, my, MOUSEEVENTF_LEFTDOWN);
+				else if (m.down) mouse(S.r, mx, my, 0);
+				else if (last.down) { POINT p; GetCursorPos(&p); mouse(S.r, p.x - S.r.left, p.y - S.r.top, MOUSEEVENTF_LEFTUP); }
 				const uint32_t press = m.buttons & ~last.buttons, rel = ~m.buttons & last.buttons;
 				POINT p; GetCursorPos(&p);
-				const int cx = p.x - M.r.left, cy = p.y - M.r.top;
-				if (press & B_RT) mouse(M.r, cx, cy, MOUSEEVENTF_RIGHTDOWN);
-				if (rel & B_RT) mouse(M.r, cx, cy, MOUSEEVENTF_RIGHTUP);
-				if (press & B_CROSS) mouse(M.r, cx, cy, MOUSEEVENTF_LEFTDOWN);
-				if (rel & B_CROSS) mouse(M.r, cx, cy, MOUSEEVENTF_LEFTUP);
-				if (m.buttons & B_UP) mouse(M.r, cx, cy, MOUSEEVENTF_WHEEL, WHEEL_DELTA / 2);
-				if (m.buttons & B_DOWN) mouse(M.r, cx, cy, MOUSEEVENTF_WHEEL, -WHEEL_DELTA / 2);
+				const int cx = p.x - S.r.left, cy = p.y - S.r.top;
+				if (press & B_RT) mouse(S.r, cx, cy, MOUSEEVENTF_RIGHTDOWN);
+				if (rel & B_RT) mouse(S.r, cx, cy, MOUSEEVENTF_RIGHTUP);
+				if (press & B_CROSS) mouse(S.r, cx, cy, MOUSEEVENTF_LEFTDOWN);
+				if (rel & B_CROSS) mouse(S.r, cx, cy, MOUSEEVENTF_LEFTUP);
+				if (m.buttons & B_UP) mouse(S.r, cx, cy, MOUSEEVENTF_WHEEL, WHEEL_DELTA / 2);
+				if (m.buttons & B_DOWN) mouse(S.r, cx, cy, MOUSEEVENTF_WHEEL, -WHEEL_DELTA / 2);
 				last = m;
 			}
 			memmove(buf, buf + at, have - at); have -= at;
 		}
+		// a button still held when the Vita goes would stay down on the PC
+		POINT p; GetCursorPos(&p);
+		const RECT r = shape().r;
+		if (last.down || (last.buttons & B_CROSS)) mouse(r, p.x - r.left, p.y - r.top, MOUSEEVENTF_LEFTUP);
+		if (last.buttons & B_RT) mouse(r, p.x - r.left, p.y - r.top, MOUSEEVENTF_RIGHTUP);
 	});
 
 	// the monitor's pictures
 	Com<ID3D11Device> dev; Com<ID3D11DeviceContext> ctx;
-	D3D11CreateDevice(M.ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+	auto drop = [](auto &c) { if (c.p) c.p->Release(); c.p = nullptr; };
+	D3D11CreateDevice(M->ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
 	Com<IDXGIOutputDuplication> dup;
 	Com<ID3D11Texture2D> stage;
 	Jpeg jpeg; jpeg.init();
+	int OW = now_shown.OW, OH = now_shown.OH;
 	std::vector<uint8_t> pic(OW * OH * 4), out, msg;
 	uint32_t seq = 0;
-	auto last_sent = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+	auto last_sent = std::chrono::steady_clock::now() - std::chrono::seconds(5), last_try = last_sent, last_look = last_sent;
 	bool fresh = true;
+	int misses = 0;
 	unsigned sent = 0, bytes = 0; auto tick = std::chrono::steady_clock::now();
 	while (run) {
 		if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) { printf("stopped\n"); break; }
-		if (!dup && FAILED(M.out->DuplicateOutput(dev, &dup))) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
+		if (std::chrono::steady_clock::now() - last_look > std::chrono::seconds(1)) { // the monitor moved, or has another size
+			last_look = std::chrono::steady_clock::now();
+			RECT r;
+			if (where(M->dev, r) && !EqualRect(&r, &now_shown.r)) {
+				{ std::lock_guard<std::mutex> l(shape_lock); now_shown = Shape(r); }
+				printf("the monitor is now %dx%d at %ld,%ld\n", now_shown.MW, now_shown.MH, r.left, r.top);
+				if (now_shown.OW != OW || now_shown.OH != OH) { OW = now_shown.OW; OH = now_shown.OH; pic.assign((size_t)OW * OH * 4, 0); }
+			}
+		}
+		// While the PC is locked, or asks for an administrator, Windows gives no pictures. The last one goes on being sent:
+		// the Vita's app closes after 5 seconds with nothing.
+		if (!dup && std::chrono::steady_clock::now() - last_try > std::chrono::milliseconds(500)) {
+			last_try = std::chrono::steady_clock::now();
+			if (dev && FAILED(dev->GetDeviceRemovedReason())) { printf("the graphics card restarted\n"); drop(stage); drop(ctx); drop(dev); }
+			if (!dev) D3D11CreateDevice(M->ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+			if (dev && SUCCEEDED(M->out->DuplicateOutput(dev, &dup))) misses = 0;
+			else if (++misses % 6 == 0) // (after a change of screens or of driver the old handles can be good for nothing)
+				for (Mon *m : monitors())
+					if (m->dev == M->dev) { M = m; drop(stage); drop(ctx); drop(dev); break; }
+		}
 		DXGI_OUTDUPL_FRAME_INFO fi; Com<IDXGIResource> res;
-		HRESULT hr = dup->AcquireNextFrame(1000 / fps, &fi, &res);
-		if (hr == DXGI_ERROR_ACCESS_LOST) { dup.p->Release(); dup.p = nullptr; continue; }
+		HRESULT hr = DXGI_ERROR_WAIT_TIMEOUT;
+		if (dup) hr = dup->AcquireNextFrame(1000 / fps, &fi, &res);
+		else std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		if (FAILED(hr) && hr != DXGI_ERROR_WAIT_TIMEOUT) { printf("no pictures from Windows: %08lx\n", (unsigned long)hr); drop(dup); }
 		if (SUCCEEDED(hr)) {
 			Com<ID3D11Texture2D> tex; res->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex);
-			D3D11_TEXTURE2D_DESC d; tex->GetDesc(&d);
-			if (!stage) { d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0; dev->CreateTexture2D(&d, nullptr, &stage); }
-			ctx->CopyResource(stage, tex);
+			D3D11_TEXTURE2D_DESC d, had = {}; tex->GetDesc(&d);
+			if (stage) stage->GetDesc(&had);
+			if (had.Width != d.Width || had.Height != d.Height || had.Format != d.Format) {
+				drop(stage);
+				d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+				dev->CreateTexture2D(&d, nullptr, &stage);
+			}
+			if (stage) ctx->CopyResource(stage, tex);
 			dup->ReleaseFrame();
 			D3D11_MAPPED_SUBRESOURCE mp;
-			if (SUCCEEDED(ctx->Map(stage, 0, D3D11_MAP_READ, 0, &mp))) {
-				shrink((const uint8_t *)mp.pData, MW, MH, mp.RowPitch, pic.data(), OW, OH);
+			if (stage && SUCCEEDED(ctx->Map(stage, 0, D3D11_MAP_READ, 0, &mp))) {
+				shrink((const uint8_t *)mp.pData, (int)d.Width, (int)d.Height, mp.RowPitch, pic.data(), OW, OH);
 				ctx->Unmap(stage, 0);
 				fresh = true;
 			}
@@ -442,9 +497,10 @@ int main(int argc, char **argv)
 		if (!fresh && now - last_sent < std::chrono::milliseconds(500)) continue; // (unchanged: once in a while anyway)
 		if (now - last_sent < std::chrono::milliseconds(1000 / fps)) continue;
 		std::vector<uint8_t> img = pic;
+		const Shape &S = now_shown;
 		CURSORINFO ci = {}; ci.cbSize = sizeof ci;
-		if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && PtInRect(&M.r, ci.ptScreenPos))
-			draw_pointer(img.data(), OW, OH, (ci.ptScreenPos.x - M.r.left) * OW / MW, (ci.ptScreenPos.y - M.r.top) * OH / MH);
+		if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && PtInRect(&S.r, ci.ptScreenPos))
+			draw_pointer(img.data(), OW, OH, (ci.ptScreenPos.x - S.r.left) * OW / S.MW, (ci.ptScreenPos.y - S.r.top) * OH / S.MH);
 		// horizontal strips, each its own JPEG: the Vita decodes them on its cores at the same time
 		// (heights a multiple of 16, the JPEG blocks; the last one takes the rest)
 		std::vector<std::vector<uint8_t>> parts(strips);
