@@ -20,18 +20,25 @@ namespace fs = std::filesystem;
 static const char *SIZES[] = {"Sharp (960x544)", "Smooth (864x488)", "Light (480x272)"};
 static const int SIZE_W[] = {960, 864, 480}, SIZE_H[] = {544, 488, 272};
 
+#ifdef __APPLE__
+static const uint64_t FIRST_PICTURE = 60000; // (the first time the Mac asks whether the program may use the camera)
+#else
+static const uint64_t FIRST_PICTURE = 12000;
+#endif
+
 static std::string captures() // beside the program on Windows, with the pictures elsewhere
 {
-	std::string d;
-#ifdef _WIN32
-	d = SDL_GetBasePath();
+	const char *base = SDL_GetBasePath();
+	std::string d = base ? base : "";
 	std::error_code e;
+#ifdef _WIN32
 	d += fs::is_directory(fs::u8path(d + "catture"), e) ? "catture" : "captures";
-#else
-	const char *p = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
-	d = p ? std::string(p) + "Vita" : std::string(SDL_GetBasePath()) + "captures";
+	fs::create_directories(fs::u8path(d), e);
+	if (fs::is_directory(fs::u8path(d), e)) return d; // (where the program may not write, such as Program Files: with the pictures)
 #endif
-	fs::create_directories(fs::u8path(d));
+	const char *pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+	d = pictures ? std::string(pictures) + "Vita" : d + "captures";
+	fs::create_directories(fs::u8path(d), e);
 	return d;
 }
 
@@ -40,7 +47,11 @@ static std::string new_file(const char *ext)
 	char b[64];
 	time_t t = time(nullptr);
 	strftime(b, sizeof b, "/vita_%Y%m%d_%H%M%S.", localtime(&t));
-	return captures() + b + ext;
+	const std::string name = captures() + b;
+	std::error_code e;
+	std::string f = name + ext;
+	for (int n = 2; fs::exists(fs::u8path(f), e); n++) f = name.substr(0, name.size() - 1) + "_" + std::to_string(n) + "." + ext; // (two in the same second)
+	return f;
 }
 
 static std::string base(const std::string &p) { return fs::u8path(p).filename().u8string(); }
@@ -96,7 +107,7 @@ public:
 				line.cmd("usb video");
 				line.close();
 				int i = 0;
-				while (!Camera::present()) { if (++i > 50) throw UsbError(tr("The video does not start. Restart the Vita and try again.")); SDL_Delay(500); }
+				while (!Camera::present()) { if (done) return; if (++i > 50) throw UsbError(tr("The video does not start. Restart the Vita and try again.")); SDL_Delay(500); }
 				SDL_Delay(1000);
 			}
 			then = next;
@@ -115,7 +126,7 @@ public:
 		sound.volume(level());
 		if (level()) sound.open();
 		// the Vita's own screen goes dark while it is shown here (OLED); "Vita screen on" lights it, closing the window too
-		if (!dark) job([=] { if (line.cmd("panel off").find("Unknown") == std::string::npos) dark = true; });
+		dim = !dark; // (keep_going does it, as soon as the line is free)
 		say(tr("F11 full screen, F2 photo, F3 record, Esc closes. Arrows, X C S D, Q E, 1 3, Enter = buttons; mouse = touch."));
 	}
 	void close_screen()
@@ -128,7 +139,8 @@ public:
 		eye.reset(); // the camera first: it wakes the window
 		view.reset();
 		frames.reset();
-		relight = dark;
+		dim = false;
+		relight = true;
 	}
 	void watch() // at every turn of the main loop
 	{
@@ -144,7 +156,7 @@ public:
 			}
 			keep_going();
 			if (eye && eye->state < 0 && !stopped && view->alive()) { say(tr("The camera does not open: is another program using it?")); view->close(); }
-			else if (!frames->count && view->alive() && SDL_GetTicks() - opened > 12000) { say(tr("No picture from the Vita: press Restart and try again")); view->close(); }
+			else if (!frames->count && view->alive() && SDL_GetTicks() - opened > FIRST_PICTURE) { say(tr("No picture from the Vita: press Restart and try again")); view->close(); }
 			if (view->alive() && !marking && SDL_GetTicks() - marked > 2000) { // the emulators see the window is open, and send their picture 1:1
 				marked = SDL_GetTicks();
 				if (marker.joinable()) marker.join();
@@ -153,7 +165,7 @@ public:
 			}
 			if (!view->alive()) close_screen();
 		}
-		if (relight && !busy) { relight = false; job([this] { light_up(); }); }
+		if (relight && !view && !busy) { relight = false; if (dark) job([this] { light_up(); }); } // (once a "panel off" still on its way has arrived)
 	}
 	// The pictures stopped (the Vita restarted, slept or lost its cable): the window waits for them and takes them up again.
 	void keep_going()
@@ -166,8 +178,8 @@ public:
 				view->title("Vita Screen");
 				say(tr("The picture is back"));
 				SDL_Log("the picture is back");
-				if (level()) { sound.close(); sound.open(); }
-				dim = dark.exchange(false); // (a Vita that restarted has its screen on)
+				if (level() || recorder.recording()) { sound.close(); sound.open(); }
+				if (dark.exchange(false)) dim = true; // (a Vita that restarted has its screen on)
 			}
 		}
 		if (dim && !busy) { dim = false; job([=] { if (line.cmd("panel off").find("Unknown") == std::string::npos) dark = true; }); }
@@ -327,7 +339,8 @@ private:
 	Recorder recorder;
 	std::atomic<bool> wanted{false}, dark{false};
 	std::atomic<Then> then{NOTHING};
-	bool relight = false, done = false;
+	bool relight = false;
+	std::atomic<bool> done{false};
 	uint64_t opened = 0, counted = 0, moved = 0, tried = 0, reopened = 0;
 	std::atomic<uint64_t> asked_video{0};
 	std::atomic<bool> back{false};
@@ -381,7 +394,7 @@ float App::draw()
 	auto second = [&] { ImGui::SameLine(wide / 2 + gap + em * .6f); };
 #ifdef _WIN32
 	second();
-	ImGui::Checkbox(tr("RTX (sharpness + HDR)"), &opt.rtx);
+	if (ImGui::Checkbox(tr("RTX (sharpness + HDR)"), &opt.rtx) && view) view->rtx(opt.rtx);
 #endif
 	ImGui::SetNextItemWidth(half);
 	if (ImGui::SliderInt("##volume", &volume, 0, 100, "Volume %d")) set_volume();
@@ -467,7 +480,7 @@ int main(int argc, char **argv)
 	SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1"); // the DualSense's touchpad over Bluetooth too
 	SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
 	SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
-	SDL_SetAppMetadata("Vita Screen", "2.0", "io.github.marcellomassardo-collab.vita-pc");
+	SDL_SetAppMetadata("Vita Screen", VITA_VERSION, "io.github.marcellomassardo-collab.vita-pc");
 	SDL_InitFlags what = SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO;
 #ifdef VITA_SDL_CAMERA
 	what |= SDL_INIT_CAMERA;

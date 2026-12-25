@@ -43,6 +43,13 @@ struct Video {
 	HMONITOR mon = nullptr;
 	LONGLONG lastP = 0;
 
+	~Video() // (a window takes a new swap chain only once the old one is really gone)
+	{
+		if (!ctx) return;
+		ctx->ClearState();
+		iv.Reset(); vp.Reset(); en.Reset(); sc.Reset();
+		ctx->Flush();
+	}
 	bool device()
 	{
 		CK(CreateDXGIFactory2(0, IID_PPV_ARGS(&fac)));
@@ -218,7 +225,7 @@ struct Video {
 struct Key { WPARAM k; uint32_t b; };
 static const Key KEYS[] = {{VK_LEFT, LEFT}, {VK_UP, UP}, {VK_RIGHT, RIGHT}, {VK_DOWN, DOWN}, {'X', CROSS}, {'C', CIRCLE}, {'S', SQUARE}, {'D', TRIANGLE},
 	{'Q', L1}, {'E', R1}, {'1', L2}, {'3', R2}, {VK_RETURN, START}, {VK_BACK, SELECT}, {'P', PS}};
-enum { SET_TOP = WM_APP, SET_VSYNC, ASK_CLOSE };
+enum { SET_TOP = WM_APP, SET_VSYNC, SET_RTX, ASK_CLOSE };
 
 struct WinViewer : Viewer {
 	Frames &f;
@@ -226,6 +233,8 @@ struct WinViewer : Viewer {
 	HWND win = nullptr;
 	HANDLE arrived = CreateEventW(nullptr, FALSE, FALSE, nullptr), up = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	bool full = false, dirty = false;
+	bool screens = false; // the screens changed (HDR turned on or off too)
+	bool renew = false;   // the drawing starts again from nothing
 	RECT before = {};
 	std::thread t;
 
@@ -244,6 +253,7 @@ struct WinViewer : Viewer {
 		if (win && MultiByteToWideChar(CP_UTF8, 0, t.c_str(), -1, b, 200)) SetWindowTextW(win, b);
 	}
 	void vsync(bool y) override { PostMessageW(win, SET_VSYNC, y, 0); }
+	void rtx(bool y) override { PostMessageW(win, SET_RTX, y, 0); }
 
 	void fullscreen()
 	{
@@ -272,7 +282,8 @@ struct WinViewer : Viewer {
 	LRESULT message(UINT m, WPARAM w, LPARAM l)
 	{
 		switch (m) {
-		case WM_SIZE: case WM_DISPLAYCHANGE: case WM_MOVE: dirty = true; return 0;
+		case WM_DISPLAYCHANGE: screens = true; [[fallthrough]];
+		case WM_SIZE: case WM_MOVE: dirty = true; return 0;
 		case WM_ERASEBKGND: return 1;
 		case WM_KEYDOWN:
 			if (!(l & 0x40000000)) {
@@ -292,6 +303,7 @@ struct WinViewer : Viewer {
 		case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_MAXIMIZE) { fullscreen(); return 0; } break; // the maximize button = full screen
 		case SET_TOP: o.top = w != 0; SetWindowPos(win, o.top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); return 0;
 		case SET_VSYNC: o.vsync = w != 0; return 0;
+		case SET_RTX: o.rtx = w != 0; renew = true; return 0;
 		case ASK_CLOSE: DestroyWindow(win); return 0;
 		case WM_DESTROY: on = false; let_go(); PostQuitMessage(0); return 0;
 		}
@@ -322,16 +334,35 @@ struct WinViewer : Viewer {
 		AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 		int w = r.right - r.left, h = r.bottom - r.top;
 		if (!CreateWindowExW(o.top ? WS_EX_TOPMOST : 0, c.lpszClassName, L"Vita Screen", WS_OVERLAPPEDWINDOW, (m.left + m.right - w) / 2, (m.top + m.bottom - h) / 2, w, h, nullptr, nullptr, me, this)) return false;
-		Video v;
-		v.win = win; v.W = f.W; v.H = f.H; v.rtx = o.rtx; v.vsync = o.vsync;
-		bool good = v.device();
-		if (good) { ShowWindow(win, SW_SHOW); good = v.size(); }
+		auto v = std::make_unique<Video>();
+		auto begin = [&](bool show) {
+			v->win = win; v->W = f.W; v->H = f.H; v->rtx = o.rtx; v->vsync = o.vsync;
+			if (!v->device()) return false;
+			if (show) ShowWindow(win, SW_SHOW);
+			dirty = screens = renew = false;
+			return v->size();
+		};
+		bool good = begin(true);
 		if (!good) { DestroyWindow(win); return false; }
-		dirty = false;
 		SetEvent(up);
 		DWORD k = 0;
 		HANDLE play = AvSetMmThreadCharacteristicsW(L"Playback", &k);
-		good = loop(v);
+		// The graphics card can go away under a running program (its driver is updated, or restarts after a fault): begun again, not closed.
+		for (int tries = 0; on;) {
+			const uint64_t t = SDL_GetTicks();
+			good = loop(*v);
+			if (!on || (good && !renew)) break;
+			if (SDL_GetTicks() - t > 10000) tries = 0;
+			bool asked = renew;
+			do {
+				if (!asked) { SDL_Log("the graphics card stopped answering: again"); if (++tries > 10) break; Sleep(300); }
+				asked = false;
+				v = nullptr;
+				v = std::make_unique<Video>();
+				good = begin(false);
+			} while (!good && on);
+			if (!good) break;
+		}
 		if (play) AvRevertMmThreadCharacteristics(play);
 		if (IsWindow(win)) DestroyWindow(win);
 		return good;
@@ -349,12 +380,14 @@ struct WinViewer : Viewer {
 			MsgWaitForMultipleObjects(1, &arrived, FALSE, 100, QS_ALLINPUT);
 			while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
 			if (!on) break;
+			if (renew) return true;
 			v.vsync = o.vsync;
 			if (dirty && !IsIconic(win)) {
 				dirty = false;
 				RECT r;
 				GetClientRect(win, &r);
-				if (r.right > 0 && r.bottom > 0 && (r.right != (LONG)v.cw || r.bottom != (LONG)v.ch || v.mon != MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST))) { if (!v.size()) return false; if (any) v.again(); }
+				if (r.right > 0 && r.bottom > 0 && (r.right != (LONG)v.cw || r.bottom != (LONG)v.ch || v.mon != MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) || (screens && v.hdr != (v.rtx && v.screen_hdr())))) { if (!v.size()) return false; if (any) v.again(); }
+				screens = false;
 			}
 			uint64_t came = 0;
 			const uint8_t *p = f.take(&came);

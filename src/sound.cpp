@@ -31,6 +31,7 @@ void SDLCALL Sound::heard(void *p, SDL_AudioStream *s, int, int)
 
 bool Sound::open()
 {
+	std::lock_guard<std::recursive_mutex> g(gate);
 	if (in) return true;
 	int n = 0;
 	SDL_AudioDeviceID *d = SDL_GetAudioRecordingDevices(&n), id = 0;
@@ -50,6 +51,7 @@ bool Sound::open()
 
 void Sound::close()
 {
+	std::lock_guard<std::recursive_mutex> g(gate);
 	if (in) SDL_Log("sound: %.0f ms ahead, started %d times", depth, dry);
 	if (in) SDL_DestroyAudioStream(in); // (waits for the callback)
 	if (out) SDL_DestroyAudioStream(out);
@@ -58,6 +60,7 @@ void Sound::close()
 
 void Sound::volume(int v)
 {
+	std::lock_guard<std::recursive_mutex> g(gate);
 	vol = std::clamp(v, 0, 100);
 	if (!out) return;
 	SDL_SetAudioStreamGain(out, vol / 100.f);

@@ -19,6 +19,7 @@ private:
 	SDL_AudioStream *in = nullptr, *out = nullptr;
 	std::atomic<int> vol{0};
 	std::mutex mx;
+	std::recursive_mutex gate; // the devices: opened by the window and by a recording
 	std::function<void(const int16_t *, size_t)> copy;
 	std::vector<int16_t> buf;
 	float depth = 0;

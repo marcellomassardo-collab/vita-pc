@@ -136,10 +136,11 @@ void Vita::get(const std::string &path, const std::string &local)
 	uint64_t size = request(GET, path).size;
 	fs::path end = fs::u8path(local), part = fs::u8path(local + ".part");
 	std::ofstream f(part, std::ios::binary);
-	stream(size, [&](const uint8_t *p, size_t n) { f.write((const char *)p, n); }); // (all of it is read even if the disk fails: the line stays in step)
-	f.close();
-	if (!f) throw UsbError("cannot write " + local);
 	std::error_code e;
+	try { stream(size, [&](const uint8_t *p, size_t n) { f.write((const char *)p, n); }); } // (all of it is read even if the disk fails: the line stays in step)
+	catch (...) { f.close(); fs::remove(part, e); throw; }
+	f.close();
+	if (!f) { fs::remove(part, e); throw UsbError("cannot write " + local); }
 	fs::rename(part, end, e);
 	if (e) { fs::remove(end, e); fs::rename(part, end); }
 }

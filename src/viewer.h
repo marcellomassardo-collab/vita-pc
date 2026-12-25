@@ -23,6 +23,7 @@ public:
 	virtual void close() = 0;  // ask; alive() says when it is done
 	virtual void top(bool) = 0;
 	virtual void vsync(bool) = 0;
+	virtual void rtx(bool) {}
 	virtual void title(const std::string &) = 0;
 	virtual void event(const SDL_Event &) {}
 	virtual void tick() {}
