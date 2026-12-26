@@ -93,3 +93,7 @@ The earlier Python version is in the tag `v1.1.1`.
 ## License
 
 MIT (see LICENSE). SDL3 is under the zlib license, Dear ImGui under MIT.
+
+---
+
+With the help of [Claude Code](https://claude.com/claude-code) (Claude Opus) :)
