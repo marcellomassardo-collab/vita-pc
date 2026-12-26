@@ -66,6 +66,8 @@ the Vita too.
 In the screen window: F11 full screen, F2 photo, F3 record, Esc closes. With «2 players» the first pad is player 1 and
 the second is player 2 (an Xbox pad comes before a DualSense).
 
+The windows open on the main screen the first time, then where you left them.
+
 Options from the command line: `--show` opens the screen at once, `--top`, `--monitor=N` (Windows), `--lang=it|en`,
 `--stats` prints the frame rate and the delay.
 

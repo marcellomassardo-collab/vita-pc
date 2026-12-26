@@ -1,4 +1,5 @@
 // Vita on the PC: the panel with the buttons. The Vita's screen is in viewer*.cpp, the cable in usb.cpp.
+#include "place.h"
 #include "camera.h"
 #include "controls.h"
 #include "recorder.h"
@@ -528,7 +529,11 @@ int main(int argc, char **argv)
 			SDL_ShowSimpleMessageBox(error.empty() ? SDL_MESSAGEBOX_INFORMATION : SDL_MESSAGEBOX_ERROR, "Vita Screen", (error.empty() ? app.text() : error).c_str(), nullptr);
 			code = !error.empty();
 		} else {
+			Place at; // (only where it is: its height goes by what it shows)
+			if (place_read("panel", at) && place_seen(at)) SDL_SetWindowPosition(w, at.x, at.y);
 			SDL_ShowWindow(w);
+			SDL_SyncWindow(w);
+			at = place_of(w);
 			if (at_once) app.show();
 			int redraw = 3, height = 0;
 			uint64_t drawn = 0;
@@ -571,6 +576,7 @@ int main(int argc, char **argv)
 				SDL_RenderPresent(r);
 				if (need != height) { height = need; SDL_SetWindowSize(w, (int)(440 * scale), need); redraw = 3; }
 			}
+			if (Place p = place_of(w); !(SDL_GetWindowFlags(w) & SDL_WINDOW_MINIMIZED) && (p.x != at.x || p.y != at.y)) place_write("panel", p);
 			SDL_HideWindow(w);
 		}
 		app.quit();

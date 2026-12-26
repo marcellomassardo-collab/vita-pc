@@ -1,5 +1,6 @@
 // The Vita's screen drawn with SDL: Metal on macOS, OpenGL or Vulkan on Linux.
 #include "viewer.h"
+#include "place.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,8 @@ struct SdlViewer : Viewer {
 	Uint64 sum = 0, worst = 0, t0 = SDL_GetTicksNS();
 
 	SdlViewer(Frames &x, const ViewOptions &y) : f(x), o(y) {}
-	~SdlViewer() { f.wake = nullptr; if (t) SDL_DestroyTexture(t); if (r) SDL_DestroyRenderer(r); if (w) SDL_DestroyWindow(w); }
+	Place start_at;
+	~SdlViewer() { f.wake = nullptr; if (w && !full && !(SDL_GetWindowFlags(w) & SDL_WINDOW_MINIMIZED) && !(place_of(w) == start_at)) place_write("viewer", place_of(w)); if (t) SDL_DestroyTexture(t); if (r) SDL_DestroyRenderer(r); if (w) SDL_DestroyWindow(w); }
 	bool start()
 	{
 		if (!frame_event) frame_event = SDL_RegisterEvents(1);
@@ -31,6 +33,9 @@ struct SdlViewer : Viewer {
 		w = SDL_CreateWindow("Vita Screen", 1280, 1280 * f.H / f.W, g);
 		if (!w || !(r = SDL_CreateRenderer(w, nullptr))) { SDL_Log("viewer: %s", SDL_GetError()); return false; }
 		SDL_Log("viewer: %s", SDL_GetRendererName(r));
+		if (Place p; place_read("viewer", p) && place_seen(p)) { SDL_SetWindowSize(w, p.w, p.h); SDL_SetWindowPosition(w, p.x, p.y); }
+		SDL_SyncWindow(w);
+		start_at = place_of(w);
 		SDL_SetRenderVSync(r, o.vsync ? 1 : 0);
 		f.wake = [this] { if (!waiting.exchange(true)) { SDL_Event e = {}; e.type = frame_event; SDL_PushEvent(&e); } }; // (one at a time: no queue)
 		return true;

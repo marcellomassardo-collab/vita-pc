@@ -2,6 +2,7 @@
 #define UNICODE
 #define NOMINMAX
 #include "viewer.h"
+#include "place.h"
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_timer.h>
 #include <windows.h>
@@ -271,6 +272,15 @@ struct WinViewer : Viewer {
 		}
 		full = !full;
 	}
+	Place start; // where it opened
+	bool moved_by_windows = false; // a screen came or went: where it is now may not be the user's choice
+	void keep_place()
+	{
+		RECT r = before;
+		if (o.monitor || moved_by_windows || IsIconic(win) || (!full && !GetWindowRect(win, &r))) return;
+		const Place p = {r.left, r.top, r.right - r.left, r.bottom - r.top};
+		if (!(p == start)) place_write("viewer", p);
+	}
 	void let_go() { keys = 0; touch = NO_TOUCH; }
 	void point(LPARAM l) { RECT r; GetClientRect(win, &r); touch = touch_at(GET_X_LPARAM(l), GET_Y_LPARAM(l), r.right, r.bottom, f.W, f.H, touch != NO_TOUCH); }
 	static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -282,7 +292,7 @@ struct WinViewer : Viewer {
 	LRESULT message(UINT m, WPARAM w, LPARAM l)
 	{
 		switch (m) {
-		case WM_DISPLAYCHANGE: screens = true; [[fallthrough]];
+		case WM_DISPLAYCHANGE: screens = moved_by_windows = true; [[fallthrough]];
 		case WM_SIZE: case WM_MOVE: dirty = true; return 0;
 		case WM_ERASEBKGND: return 1;
 		case WM_KEYDOWN:
@@ -305,7 +315,7 @@ struct WinViewer : Viewer {
 		case SET_VSYNC: o.vsync = w != 0; return 0;
 		case SET_RTX: o.rtx = w != 0; renew = true; return 0;
 		case ASK_CLOSE: DestroyWindow(win); return 0;
-		case WM_DESTROY: on = false; let_go(); PostQuitMessage(0); return 0;
+		case WM_DESTROY: keep_place(); on = false; let_go(); PostQuitMessage(0); return 0;
 		}
 		return DefWindowProcW(win, m, w, l);
 	}
@@ -324,7 +334,7 @@ struct WinViewer : Viewer {
 			return TRUE;
 		}, (LPARAM)&mons);
 		RECT m = {0, 0, 1920, 1080};
-		if (!mons.empty()) m = std::max_element(mons.begin(), mons.end(), [](const Mon &x, const Mon &y) { return x.r.bottom - x.r.top < y.r.bottom - y.r.top; })->r; // the tallest one
+		for (auto &x : mons) if (!x.r.left && !x.r.top) m = x.r; // the main screen
 		for (auto &x : mons) if (x.n == o.monitor) m = x.r;
 		HINSTANCE me = GetModuleHandleW(nullptr);
 		WNDCLASSW c = {};
@@ -333,7 +343,12 @@ struct WinViewer : Viewer {
 		RECT r = {0, 0, 1280, 1280 * f.H / f.W};
 		AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 		int w = r.right - r.left, h = r.bottom - r.top;
-		if (!CreateWindowExW(o.top ? WS_EX_TOPMOST : 0, c.lpszClassName, L"Vita Screen", WS_OVERLAPPEDWINDOW, (m.left + m.right - w) / 2, (m.top + m.bottom - h) / 2, w, h, nullptr, nullptr, me, this)) return false;
+		start = {(m.left + m.right - w) / 2, (m.top + m.bottom - h) / 2, w, h};
+		if (Place p; !o.monitor && place_read("viewer", p)) { // where it was left, if that is still on a screen with its title bar within reach
+			const POINT bar = {p.x + p.w / 2, p.y + 15};
+			if (MonitorFromPoint(bar, MONITOR_DEFAULTTONULL)) start = p;
+		}
+		if (!CreateWindowExW(o.top ? WS_EX_TOPMOST : 0, c.lpszClassName, L"Vita Screen", WS_OVERLAPPEDWINDOW, start.x, start.y, start.w, start.h, nullptr, nullptr, me, this)) return false;
 		auto v = std::make_unique<Video>();
 		auto begin = [&](bool show) {
 			v->win = win; v->W = f.W; v->H = f.H; v->rtx = o.rtx; v->vsync = o.vsync;
