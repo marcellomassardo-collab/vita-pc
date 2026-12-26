@@ -141,7 +141,7 @@ public:
 		view.reset();
 		frames.reset();
 		dim = false;
-		relight = true;
+		relight = !chosen_dark; // (turned off with the button: it stays off until the other button, or until the program ends)
 	}
 	void watch() // at every turn of the main loop
 	{
@@ -232,6 +232,7 @@ public:
 	// Only the panel goes dark and the game goes on; 'screen off' (an older vitacompanion) also locks the Vita and stops the game.
 	void panel(bool lit)
 	{
+		chosen_dark = !lit;
 		job([=] {
 			if (lit) { line.cmd("panel on"); line.cmd("screen on"); dark = false; say(tr("Vita screen on again")); }
 			else if (line.cmd("panel off").find("Unknown") != std::string::npos) { line.cmd("screen off"); say(tr("Screen off, but the game stops: update vitacompanion")); }
@@ -255,7 +256,7 @@ public:
 			say(tr("Vita unlocked"));
 		});
 	}
-	void restart() { if (view) view->close(); then = NOTHING; job([=] { line.cmd("reboot"); line.close(); dark = false; say(tr("The Vita is restarting")); }); }
+	void restart() { if (view) view->close(); then = NOTHING; chosen_dark = false; job([=] { line.cmd("reboot"); line.close(); dark = false; say(tr("The Vita is restarting")); }); }
 
 	void transfer(const std::function<void(Vita &)> &f)
 	{
@@ -339,6 +340,7 @@ private:
 	Sound sound;
 	Recorder recorder;
 	std::atomic<bool> wanted{false}, dark{false};
+	bool chosen_dark = false; // the button turned the Vita's screen off
 	std::atomic<Then> then{NOTHING};
 	bool relight = false;
 	std::atomic<bool> done{false};
