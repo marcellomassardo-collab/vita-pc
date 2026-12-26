@@ -14,6 +14,8 @@ struct Request { char magic[4]; uint32_t sequence, op, flags; uint64_t size, off
 struct Answer { char magic[4]; uint32_t sequence; int32_t result; uint32_t flags; uint64_t size, offset; };
 #pragma pack(pop)
 static_assert(sizeof(Request) == 512 && sizeof(Answer) == 32, "wire format");
+std::atomic<uint64_t> usb_moved{0};
+
 static double now() { return SDL_GetTicksNS() / 1e9; }
 
 Vita::Vita()
@@ -41,7 +43,7 @@ void Vita::read(void *p, size_t n, double timeout)
 	uint8_t *d = (uint8_t *)p;
 	while (n) {
 		size_t g = port->read(d, std::min(n, (size_t)1 << 18));
-		if (g) { d += g; n -= g; end = now() + timeout; }
+		if (g) { d += g; n -= g; end = now() + timeout; usb_moved = SDL_GetTicks(); }
 		else if (now() > end) throw UsbError(tr("The Vita does not answer"));
 	}
 }
@@ -160,6 +162,7 @@ void Vita::put(const std::string &local, const std::string &path)
 		size_t whole = (n + BLOCK - 1) / BLOCK * BLOCK;
 		memset(b.data() + n, 0, whole - n);
 		port->write(b.data(), whole);
+		usb_moved = SDL_GetTicks();
 	}
 	reply(60);
 }

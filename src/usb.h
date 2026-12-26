@@ -1,5 +1,6 @@
 // Talks to vitacompanion over the USB serial port: commands, buttons and files.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -9,6 +10,8 @@
 #include <vector>
 
 struct UsbError : std::runtime_error { using std::runtime_error::runtime_error; };
+
+extern std::atomic<uint64_t> usb_moved; // when something last went through the cable (SDL ticks)
 
 struct Port { // one per system (port_win.cpp, port_unix.cpp)
 	virtual ~Port() {}

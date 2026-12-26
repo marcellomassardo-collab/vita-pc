@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 
@@ -305,6 +306,15 @@ public:
 	}
 	void picked(const std::vector<std::string> &f) { std::lock_guard<std::mutex> l(ms); chosen = f; }
 
+	// The window is gone: a Vita that has stopped answering must not keep the program (and the cable) for minutes. A copy that goes on is waited for.
+	static void leave_anyway()
+	{
+		std::thread([] {
+			const uint64_t from = SDL_GetTicks();
+			while (SDL_GetTicks() - std::max<uint64_t>(from, usb_moved) < 8000) SDL_Delay(200);
+			std::_Exit(0);
+		}).detach();
+	}
 	void quit()
 	{
 		if (done) return;
@@ -312,6 +322,7 @@ public:
 		recorder.stop();
 		if (view) view->close();
 		while (recorder.busy()) SDL_Delay(10);
+		leave_anyway();
 		if (worker.joinable()) worker.join();
 		if (camera.joinable()) camera.join();
 		if (marker.joinable()) marker.join();
