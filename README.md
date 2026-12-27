@@ -32,7 +32,7 @@ The Vita needs HENkaku/Enso with taiHEN (tested on 3.65 Enso). Both plugins are 
 1. **vitacompanion** ([`schermo` branch](https://github.com/marcellomassardo-collab/vitacompanion/tree/schermo)):
    `vitacompanion.suprx` under `*main` and `vitacompanion_kernel.skprx` under `*KERNEL` in `ur0:tai/config.txt`.
    Commands, buttons and files over the cable.
-2. **vitastream** ([`serial` branch](https://github.com/marcellomassardo-collab/vitastream/tree/serial)):
+2. **vitastream** ([version 2.5](https://github.com/devnoname120/vitastream/releases/tag/v2.5)):
    `vitastream.skprx` in `ur0:tai/`. Picture and sound: the Vita becomes a USB camera with a microphone. The program
    starts it by itself.
 
